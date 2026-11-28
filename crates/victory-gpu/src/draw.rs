@@ -1785,6 +1785,14 @@ impl State {
             // Its geometry stage would turn each triangle into a rectangle.
             once!("a rectangle pipeline drawn with another topology");
         }
+        // A depth target whose depth plane shaders of this list wrote through
+        // its twin (the title marks a mirror's pixels so, then draws the
+        // mirror's view against it): the plane is given what they wrote
+        // before this draw tests against it. The pass that does it leaves its
+        // own state on the host list; the title's is set again.
+        if self.depth != 0 && list.plane_before_draw(self.depth as This) {
+            self.replay(list);
+        }
         if !self.bind(list, p, false) {
             return false;
         }
