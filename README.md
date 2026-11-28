@@ -25,6 +25,8 @@ shows it), medians over the 5-second readings of a run, hands off.
 | Prologue, the cell (4,300 to 4,700 draws a frame) | Series S, 1920x1080 out | **39** (runs of this build: 39.5, 39.3, 39.3, 39.0 and 38.8; frames of 25 ms at the median, 31 at the 95th percentile, 35 at the 99th; 30.7 on the build of 27 November, the same draws) |
 | the same | Series S, DLSS Quality and AMD FSR 3 frame generation | **36 rendered, 73 shown** on the build of the morning of 28 November (27 and 53 the day before). Not measured on this build: the one run was stopped before the scene by a guard on memory, the process at 42.5 GB and 1.5 GB of the PC's left |
 | The first house, from a shared save (views of 5,300 to 7,400 draws a frame) | Series S | 27 to 31 by view |
+| Prologue, the cell | Series X at 2560x1440, DLSS Performance (the scene 1280x720) and AMD FSR 3 frame generation | **33 rendered, 66 shown** (runs of 32.9, 32.5 and 32.3; frames of 30 ms at the median, 37 at the 95th percentile) |
+| The first house's bathroom; the deck outside; a new game's opening | the same | 26 to 38; 24 to 27; 23 to 48 by shot |
 
 Measured on the build before (27 November), not again since:
 
@@ -55,8 +57,14 @@ cell at 17 to 19 frames a second.
 - **No ray tracing.** The title traces its indirect light, reflections and
   some shadows itself, and no layer runs that fast enough yet. An estimate
   stands in for indirect light and reflections (foxhound's work): rooms are
-  lit, reflections are blurry, lamps cast no shadows of their own. `VICTORY_BVH_BUILDER=1` runs the title's own
-  rays: a few frames a second and a broken picture.
+  lit, reflections are blurry, lamps cast no shadows of their own. Mirrors
+  reflect without it (below). `VICTORY_BVH_BUILDER=1` with
+  `VICTORY_BVH_SIZE_COPY=1` runs the title's own rays: in the first house the
+  room is then lit as it should be, at 28 to 31 frames a second where the
+  estimate runs 42, and 13 to 24 where it runs 34 (Series S, DLSS Quality).
+- **A room is dark while no window is in the picture.** The estimate works
+  from what the picture shows: with the window behind the camera the room
+  gets little light, and it brightens when the camera turns.
 - **Haze through windows.** Bright views through glass (the cell's window)
   are smeared; cause not found yet.
 - **A dark patch on a wall, in some runs.** In about one run in eight (on
@@ -78,8 +86,9 @@ cell at 17 to 19 frames a second.
   by frame generation do not count.)
 - **Frame generation adds latency** (about one rendered frame), as it does
   in any game, and its in-between frames can smear fast motion.
-- **Memory.** On this PC it takes 36 to 42 GB of RAM, with a 24 GB card that
-  it fills with textures. Close what you can. foxhound measures 20 GB in use
+- **Memory.** On this PC it takes 36 to 42 GB of RAM (44 to 46 GB at
+  2560x1440 with frame generation; one run there was stopped with 273 MB
+  left), with a 24 GB card that it fills with textures. Close what you can. foxhound measures 20 GB in use
   (28 GB committed) on a 32 GB PC with a 12 GB card.
 
 ## Quick start
@@ -155,6 +164,8 @@ Other ways to run it:
 | | |
 |---|---|
 | `victory.exe play <exe>` | Series X profile at 2560x1440: sharper, slower (23 here) |
+| `victory.exe play <exe> --res 1440 --dlss performance --framegen 2 --fg-type fsr` | Series X at 2560x1440 from a 1280x720 scene, with frame generation (33 rendered, 66 shown here) |
+| `victory.exe play <exe> --series-s --s-1440 --dlss performance` | experimental: the Series S profile with a 2560x1440 picture (38 here, 34 and 68 with frame generation). Only with DLSS Performance: another scene size stops the title at its start |
 | `victory.exe play <exe> --res 1080to1440` | Series X, scene at 1920x1080 (26 here) |
 | `victory.exe play <exe> --series-s --fps 30` | the title's own frame rate |
 | `victory.exe play <exe> --series-s --set VICTORY_MOUSE_CAPTURE=1 --set VICTORY_PAD_KEYS=pc` | keyboard and mouse (below) |
@@ -281,6 +292,59 @@ others have not been sent yet:
    ran 38.5 frames a second here where 39.4 ran without, and the process
    held as much memory either way.
 
+8. **Mirrors reflect** (28 November, evening). The bathroom mirror of the
+   first house showed the sky. The title draws what a mirror shows as a
+   second view of its own, and two things kept that view empty and then
+   black:
+   - The title marks the mirror's pixels by writing the view's depth image
+     from a pixel program, in the same list of commands that then draws the
+     view against it. The layer keeps such writes beside the depth image and
+     brought them over only when the list closed, so every draw of the view
+     was tested against the image as it had been and drew nothing. They are
+     now brought over before the next draw that tests against the image.
+     (invismann's
+     [pull request 1541](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/1541)
+     to the tree this is built on does the same thing more generally, found
+     independently; it had not been tied to mirrors.)
+   - The title lights the view from the probes its rays fill, so without
+     the rays the view had the sun's direct light alone: a black room.
+     Right before the title draws the sky into the view, Neo adds the light
+     around (what the estimate gives the room itself) times each surface's
+     own colour. `VICTORY_MIRROR_AMBIENT=<multiple>` scales it, `0` turns it
+     off.
+   The mirror now shows the character and the room behind him, about as
+   bright as the room beside it; its light has no direction, so faces in it
+   are flatter than on the console. Checked in that bathroom at 1920x1080 and
+   at 2560x1440. The cell ran 38.8 frames a second in one run where the
+   builds before ran 39.0 to 39.5, and 32.9 against 32.3 to 32.5 at
+   2560x1440 with frame generation: no cost that stands out of the runs'
+   own spread.
+9. **2560x1440.** The interface is the right size there (menus and HUD were
+   1.5 times too large): Remorc-e's
+   [pull request 541](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/541)
+   is carried. New in Neo, and experimental: the Series S profile with a
+   2560x1440 picture (`--series-s --s-1440`), which is that console's
+   lighter scene shown at the larger size.
+10. **For the title's own rays** (`VICTORY_BVH_BUILDER=1`, still off):
+    gtport646 found ([issue 3](https://github.com/KyleS98/VIctory-Neo/issues/3))
+    that one program of 64-lane waves, which sums the shader bins' offsets,
+    was run as two halves each summing alone; it now takes the exact form.
+    CowboyBingus's
+    [pull request 1161](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/1161)
+    (`VICTORY_BVH_SIZE_COPY=1`) is carried. With both, the first house is no
+    longer grey and blotchy with the rays on. And
+    `VICTORY_BVH_WATCH=1` counts what the title asks its builder for (it
+    asks in Direct3D 12's own structures: in the cell, per frame, about 50
+    bottom-level structures, refits where read, and one top-level build of
+    1,800 instances).
+11. **Carried from open pull requests to that tree and measured here, with no
+    gain on this PC** (39.5 against 39.4 in the cell; 32.3 against 32.5 at
+    2560x1440): 1014 (Mikael Järvinen), 1038 (shreezzz), 394
+    (BlackBookOfficial), 1094 (Ethan Anderson). Their authors measured gains
+    on other cards and with less memory. 1093, by the same author as 1094,
+    is not carried: together with Neo's own placement of threads it stalled
+    the game here (28.6 frames a second with frames of seconds).
+
 **What else was measured** for speed on 28 November, method by method, with
 frame times: [docs/speed-methods.md](docs/speed-methods.md). In short: on
 this PC the frame is no longer the card's (half the pixels to draw changes
@@ -329,6 +393,11 @@ people's:
   ([#501](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/501): the big
   card copies compared where written lately, in the tree and off unless
   asked for), whose open pull requests to that tree are carried here.
+- **Remorc-e** (541: the interface's size at 2560x1440), **CowboyBingus**
+  (1161), **Mikael Järvinen** (1014), **shreezzz** (1038),
+  **BlackBookOfficial** (394) and **Ethan Anderson** (1094), whose open pull
+  requests to that tree are carried too, and **gtport646**, who found the
+  shader bins' fault and wrote it up here.
 - And everyone those name: avatarmanz, DexNom, Belobug, Vice-Tay and more.
   Their READMEs are kept here: [VIctory on NVIDIA](docs/README-nvidia.md),
   [foxhound](docs/README-foxhound.md), [fxceless](docs/README-fxceless.md),

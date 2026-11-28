@@ -367,6 +367,13 @@ mod tests {
         assert_eq!(part(b"..PS_MIRROR_PBR_MATERIAL_STANDARD.."), None);
     }
 
+    /// Both programs of the pass compile (the root signature is in each).
+    #[test]
+    fn the_pass_builds() {
+        crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1")).unwrap();
+        crate::host::compile(SOURCE, s!("light"), s!("ps_5_1")).unwrap();
+    }
+
     #[test]
     fn levels() {
         assert_eq!(parse(None), 1.0);
