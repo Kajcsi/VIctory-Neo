@@ -315,8 +315,12 @@ fn fallback(keys: &[KeyState]) -> PadState {
 /// The stand-in pad for the keys held, `given` being the start's own keys
 /// ([`parse_pad_keys`]).
 fn fallback_with(keys: &[KeyState], given: &[(u8, PadKey)]) -> PadState {
-    // A letter of the stand-in pad's counts by where it is ([`pad_key`]), any
-    // other key by what it is.
+    // What the tables name: a letter counts by where it is ([`pad_key`]), and
+    // a letter in none of the pad's places presses nothing.
+    let placed = |vk: u8| keys.iter().any(|k| pad_key(k) == vk);
+    // What the start gave a button: a letter of the pad's places by where it
+    // is too, and any other key by what it is (the letters the tables do not
+    // know, R or V, have no place to go by).
     let held = |vk: u8| {
         keys.iter().any(|k| match pad_key(k) {
             0 => k.virtual_key == vk,
@@ -325,7 +329,7 @@ fn fallback_with(keys: &[KeyState], given: &[(u8, PadKey)]) -> PadState {
     };
     // A key the start gave a button is no longer what the tables say.
     let on = |vk: u8| {
-        if held(vk) && !given.iter().any(|(k, _)| *k == vk) {
+        if placed(vk) && !given.iter().any(|(k, _)| *k == vk) {
             1.0
         } else {
             0.0
@@ -2196,8 +2200,11 @@ mod tests {
     /// last word on a key holds.
     #[test]
     fn the_start_can_give_the_stand_in_pad_its_keys() {
+        // Keys of a US keyboard: a letter of the pad's places comes with its place.
         let down = |vks: &[u8]| -> Vec<KeyState> {
-            vks.iter().map(|&vk| KeyState { virtual_key: vk, ..Default::default() }).collect()
+            vks.iter()
+                .map(|&vk| KeyState { virtual_key: vk, scan_code: letter_position(vk).unwrap_or(0), ..Default::default() })
+                .collect()
         };
         // Nothing given: as the tables say (C the right trigger, F the left stick's press).
         let pad = fallback_with(&down(&[b'C', b'F', b'W']), &[]);
@@ -2217,12 +2224,20 @@ mod tests {
         let pad = fallback_with(&down(&[b'G', b'7', b'F']), &keys);
         assert_eq!((pad.right_trigger, pad.buttons), (1.0, UP | DOWN));
         assert!(parse_pad_keys("").is_empty());
+        // A given letter of the pad's places goes by its place, as the tables' letters do: on an
+        // AZERTY keyboard the key at Q's place is marked A, and is the PC layout's Q all the same.
+        // A given letter the tables do not know (R) goes by what it is.
+        let at = |scan_code, virtual_key| KeyState { scan_code, virtual_key, ..Default::default() };
+        assert_eq!(fallback_with(&[at(0x10, b'A')], &pc).buttons, RIGHT_SHOULDER);
+        assert_eq!(fallback_with(&[at(0x13, b'R')], &pc).buttons, B);
+        // And the tables' letters stay by their place beside the given ones: the key above S walks.
+        assert_eq!(fallback_with(&[at(0x11, b'Z')], &pc).left_y, 1.0);
     }
 
     /// The stand-in pad carries the mouse's stick beside the keyboard's keys.
     #[test]
     fn the_stand_in_pad_takes_the_mouse_and_the_keys() {
-        let keys = [KeyState { virtual_key: b'W', ..Default::default() }];
+        let keys = [KeyState { virtual_key: b'W', scan_code: 0x11, ..Default::default() }];
         let mut m = MouseLook::default();
         let look = Look { speed: 1000.0, dead_zone: 0.0, curve: 1.0, vertical: 1.0, bank: 0.5 };
         m.pad(&look, Some(&mouse_at(0, 0)), 0);
