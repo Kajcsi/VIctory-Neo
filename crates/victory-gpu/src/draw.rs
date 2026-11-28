@@ -3784,6 +3784,18 @@ impl State {
     /// (`crate::ambient`). Whether it recorded anything.
     fn ambient(&self, list: &HostList, p: &HostPipeline, role: crate::ambient::Role) -> bool {
         use crate::ambient::{AIR, DEPTH, LIGHT, MISS_DEPTH, MISS_LIGHT, MissNote, RADIANCE, Role, Views};
+        // Each part has a switch of its own, on unless 0, that `VICTORY_AB` can flip while the
+        // title runs (diagnostics builds): one scene with and without it. The light the
+        // surfaces send out is kept either way.
+        let live = match role {
+            Role::Resolve => crate::toggled!("VICTORY_AMBIENT_ON"),
+            Role::Miss => crate::toggled!("VICTORY_AMBIENT_SPECULAR_ON"),
+            Role::Air => crate::toggled!("VICTORY_AMBIENT_AIR_ON"),
+            Role::Radiance => true,
+        };
+        if !live {
+            return false;
+        }
         let Some(t) = p.stages.first().map(|s| s.translated()) else {
             return false;
         };
@@ -3810,7 +3822,7 @@ impl State {
         // On again by default (2026-11-27): those dark patches were water tiles the tile
         // list had dropped (`VICTORY_LOOPS_WAVE`), not this; without it glass in a dark room
         // mirrors the bright sky (run fix2, spectacles 75 s into the opening). `=0`: off.
-        let alpha_too = !std::env::var("VICTORY_AMBIENT_SPECULAR_ALPHA").is_ok_and(|v| v.trim() == "0");
+        let alpha_too = crate::toggled!("VICTORY_AMBIENT_SPECULAR_ALPHA");
         if role == Role::Miss
             && !(layer == crate::ambient::MISS_OPAQUE || (alpha_too && layer == crate::ambient::MISS_ALPHA))
         {
