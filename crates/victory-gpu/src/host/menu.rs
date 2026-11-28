@@ -124,6 +124,21 @@ const ABOUT_S_RES: [&str; 3] = [
     "OTHER THAN 720 NEEDS DLSS: THIS SETS ITS MODE (1080 IS",
     "DLAA, 720 QUALITY, 626 BALANCED, 540 PERFORMANCE).",
 ];
+/// The same four with a 2560x1440 Series S picture (`play --series-s --s-1440`,
+/// VIctory-Neo; `VICTORY_MENU_S_OUT=1440`): each mode's share of that picture.
+const S_AT_1440: [(&str, &str); 4] =
+    [("1080", "2560X1440 (DLAA)"), ("720", "1707X960"), ("626", "1484X835"), ("540", "1280X720 (THE GAME)")];
+const ABOUT_S_RES_1440: [&str; 3] = [
+    "THE SIZE THE GAME RENDERS AT. THE PICTURE IS 2560X1440.",
+    "OTHER THAN 1707X960 NEEDS DLSS: THIS SETS ITS MODE",
+    "(DLAA, QUALITY, BALANCED, PERFORMANCE, IN THAT ORDER).",
+];
+
+/// Whether the Series S picture is 2560x1440 (the launcher says: `VICTORY_MENU_S_OUT`).
+fn s_at_1440() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_MENU_S_OUT").is_some_and(|v| v == "1440"))
+}
 /// The note after the first Enter on it: the second one does it.
 const CONFIRM_PRELOAD: &str = "ENTER AGAIN: SAVE, CLOSE THE GAME AND PRELOAD";
 /// The last line of the box: where this build comes from.
@@ -335,6 +350,12 @@ fn index_of(item: &Item, value: &str) -> Option<usize> {
 /// and a value the launcher did not set (a start without play.ps1) as
 /// "NOT SET" rather than a blank.
 fn shown_value(item: &Item, value: &str) -> String {
+    if item.var == S_RES
+        && s_at_1440()
+        && let Some((_, label)) = S_AT_1440.iter().find(|(v, _)| *v == value)
+    {
+        return (*label).to_owned();
+    }
     match index_of(item, value) {
         Some(i) => item.values[i].1.to_owned(),
         None if value.is_empty() => "NOT SET".to_owned(),
@@ -562,7 +583,7 @@ impl Menu {
         } else if ITEMS.get(self.at).is_some_and(|i| i.var == MFG) {
             ABOUT_MFG
         } else if ITEMS.get(self.at).is_some_and(|i| i.var == S_RES) {
-            ABOUT_S_RES
+            if s_at_1440() { ABOUT_S_RES_1440 } else { ABOUT_S_RES }
         } else if ITEMS.get(self.at).is_some_and(|i| i.var == DLSS)
             && !matches!(self.values[self.at].as_str(), "" | "off")
             && std::env::var_os("VICTORY_STREAMLINE_DIR").is_none()
@@ -1183,9 +1204,11 @@ mod tests {
         assert_eq!((menu.values[s].as_str(), menu.values[dlss].as_str()), ("540", "performance"));
         menu.at = s;
         assert_eq!(&menu.lines()[menu.lines().len() - 5..menu.lines().len() - 2], ABOUT_S_RES);
-        for line in ABOUT_S_RES {
+        for line in ABOUT_S_RES.into_iter().chain(ABOUT_S_RES_1440).chain(S_AT_1440.map(|(_, label)| label)) {
             assert!(line.len() <= COLUMNS as usize && line.bytes().all(|b| glyph(b) != glyph(b'#') || b == b'#'), "{line}");
         }
+        // the 1440p picture's labels are of the same four sizes
+        assert!(S_AT_1440.iter().zip(S_MODES).all(|((size, _), (mode_size, _))| *size == mode_size));
     }
 
     #[test]

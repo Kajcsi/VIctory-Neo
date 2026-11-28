@@ -173,6 +173,12 @@ pub(crate) struct Play {
     /// The Series S profile (1280x720 inside: faster, softer).
     #[arg(long)]
     series_s: bool,
+    /// With `--series-s`: a 2560x1440 picture in place of the console's
+    /// 1920x1080 (for a 1440p monitor). The scene is the DLSS mode's share of
+    /// it: performance is 1280x720, the console's own scene; without DLSS it
+    /// is 1707x960.
+    #[arg(long = "s-1440")]
+    s_1440: bool,
     /// 1440: output and scene 2560x1440; 1080to1440: scene 1920x1080
     /// upscaled by the title; 4k: the stock 3840x2160 output.
     #[arg(long, default_value = "1440", value_parser = RESOLUTIONS)]
@@ -345,6 +351,9 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
             "1080to1440" => set("VICTORY_RENDER_1080P", "1"),
             _ => {}
         }
+    } else if o.s_1440 {
+        // The Series S preset with a 2560x1440 picture (`native_1440p::prepare`).
+        set("VICTORY_NATIVE_1440P", "1");
     }
     let (mut dlss_on, mut framegen_x) = (false, None);
     if dlss != "off"
@@ -408,6 +417,8 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     set("VICTORY_MENU_CONSOLE", if series_s { "series-s" } else { "series-x" });
     set("VICTORY_MENU_RES", res);
     set("VICTORY_MENU_S_RES", if dlss_on { s_res } else { "720" });
+    // The Series S picture's size, for the menu's labels of the scene sizes.
+    set("VICTORY_MENU_S_OUT", if o.s_1440 { "1440" } else { "1080" });
     set("VICTORY_MENU_DLSS", if dlss_on { dlss } else { "off" });
     set("VICTORY_MENU_FRAMEGEN", &framegen_x.unwrap_or(0).to_string());
     set("VICTORY_MENU_FG_TYPE", fg_type);
@@ -975,6 +986,9 @@ fn restart_args(o: &Play, exe: &Path) -> String {
     if o.series_s {
         args.push("--series-s".to_owned());
     }
+    if o.s_1440 {
+        args.push("--s-1440".to_owned());
+    }
     args.extend(["--res".to_owned(), quoted(&o.res), "--dlss".to_owned(), quoted(&o.dlss)]);
     if let Some(x) = o.framegen {
         args.extend(["--framegen".to_owned(), x.to_string()]);
@@ -1007,6 +1021,7 @@ mod tests {
         Play {
             exe: None,
             series_s: false,
+            s_1440: false,
             res: "1440".to_owned(),
             dlss: "quality".to_owned(),
             framegen: None,
