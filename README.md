@@ -22,9 +22,9 @@ shows it), medians over the 5-second readings of a run, hands off.
 
 | Scene | Profile | Frames a second |
 |---|---|---|
-| Prologue, the cell (4,300 to 4,700 draws a frame) | Series S, 1920x1080 out | **39** (two runs: 39.1 and 38.7, readings 36.4 to 40.3; 30.7 on the build before, the same draws) |
-| the same | Series S, DLSS Quality and AMD FSR 3 frame generation | **36 rendered, 73 shown** (27 and 53 before) |
-| The first house, from a shared save (views of 5,300 to 6,500 draws a frame) | Series S | about 30 |
+| Prologue, the cell (4,300 to 4,700 draws a frame) | Series S, 1920x1080 out | **39** (runs of this build: 39.5, 39.3, 39.3, 39.0 and 38.8; frames of 25 ms at the median, 31 at the 95th percentile, 35 at the 99th; 30.7 on the build of 27 November, the same draws) |
+| the same | Series S, DLSS Quality and AMD FSR 3 frame generation | **36 rendered, 73 shown** on the build of the morning of 28 November (27 and 53 the day before). Not measured on this build: the one run was stopped before the scene by a guard on memory, the process at 42.5 GB and 1.5 GB of the PC's left |
+| The first house, from a shared save (views of 5,300 to 7,400 draws a frame) | Series S | 27 to 31 by view |
 
 Measured on the build before (27 November), not again since:
 
@@ -39,7 +39,7 @@ Measured on the build before (27 November), not again since:
   cutscene play in order, and the prologue's first room stands.
 - Characters, hair, clothes and their prints, textures, sky and sun are drawn.
 - No crash and no lost graphics device in the runs these numbers come from
-  (some sixty on 28 November, 4 to 5 minutes each, hands off; one more, with
+  (some hundred on 28 November, 3 to 5 minutes each, hands off; one more, with
   the tree's sampling profiler switched on, ended in that profiler). Keyboard and
   mouse were checked by a script in one scene (the mouse turns the camera, W
   walks), and a shared save from after the prologue loads and plays in the
@@ -55,7 +55,7 @@ cell at 17 to 19 frames a second.
 - **No ray tracing.** The title traces its indirect light, reflections and
   some shadows itself, and no layer runs that fast enough yet. An estimate
   stands in for indirect light and reflections (foxhound's work): rooms are
-  lit, reflections are blurry. `VICTORY_BVH_BUILDER=1` runs the title's own
+  lit, reflections are blurry, lamps cast no shadows of their own. `VICTORY_BVH_BUILDER=1` runs the title's own
   rays: a few frames a second and a broken picture.
 - **Haze through windows.** Bright views through glass (the cell's window)
   are smeared; cause not found yet.
@@ -63,8 +63,9 @@ cell at 17 to 19 frames a second.
   28 November 7 of some 55, on builds with and without the changes below), the
   wall to the left of the character in the cell shows a dark patch with
   blocky edges for the whole run; cause not found yet.
-- **White specks, and bright blotches on floors,** in the first house (on
-  the build before too).
+- **Windows seen from a dark room are very bright**, with a wide glow: the
+  room gets less light than the title's own rays would bring it, and the
+  picture is exposed for the room.
 - **Hitches** when the title streams a new scene in, and during the first
   launches while shaders are translated and pipelines made (see below).
 - **Rendered frames stop at 60 a second.** The title steps its world at
@@ -248,9 +249,44 @@ others have not been sent yet:
    the same draws, the picture the same within what two runs differ by.
    What limits it now, each at about 25 ms a frame: the title's own main
    thread (22 ms of its own work), the layer's thread that prepares the
-   card's work (23 ms), and the card (23 ms).
+   card's work (23 ms), and the card (23 ms). (A later test took the card
+   off that list: with half the pixels to draw the frame rate is the same.)
 5. **The game keeps its speed above 30 frames a second**, and **keyboard and
    mouse** (both above).
+6. **Rooms without the white glow** (28 November). In the first house of the
+   story a terrarium's glass was a white box, a table top, a patch of floor,
+   a microwave's door and a wall clock were white, and white specks stood in
+   the air. Two things, both the sky's light getting into a room because the
+   title's rays, which would find the walls, do not run:
+   - The reflections the title resolves after tracing hold the sky's light.
+     [Ahyildiz's change](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/818)
+     (from TaynanGT/Vice-Tay and Serph91P's work on avatarmanz's tree, an
+     idea of beloooo's) holds them to the light around; Neo has it on. With
+     it the glass is clear, the snake behind it is seen, and table, floor,
+     door and clock are as they should be.
+   - The dust in the air takes its light from a volume the title's rays
+     fill, which held the sky's light too. `VICTORY_AMBIENT_ALPHA` (new in
+     Neo) bounds it as the tree bounds the air's light: in a dark part of the
+     picture 20 specks without it, 3 with it.
+   Each was flipped on and off inside one run, in one view, because that
+   save starts in a room of its own choosing every time; on the deck outside
+   the picture is the same with and without, but for a glass door that is
+   darker. Neither costs frame rate that can be measured (39.3 against 39.4
+   in the cell).
+7. **The tree it is built on, as of 28 November** (its `main` at `63b902f`):
+   frames are shown as soon as they are presented (38.5 against 37.7 here),
+   the keyboard's stand-in pad reads its letter keys by their place, not
+   by their letter, and there are fixes to shaders and to the loader. One of its new defaults is left off: the memory stack
+   (`VICTORY_SLOT_EVICT`, `VICTORY_ALLOCATOR_TRIM`, `VICTORY_BUDGET_PACK`)
+   ran 38.5 frames a second here where 39.4 ran without, and the process
+   held as much memory either way.
+
+**What else was measured** for speed on 28 November, method by method, with
+frame times: [docs/speed-methods.md](docs/speed-methods.md). In short: on
+this PC the frame is no longer the card's (half the pixels to draw changes
+nothing) but the title's own main thread and the layer's thread that
+prepares the card's work, and where the threads run is worth more than any
+switch (nothing pinned: 34.8; as shipped: 39.4).
 
 Tried on 28 November and left out, for no gain measured: asking the write
 tracker about a submission's memory on a helper thread beside its start
@@ -288,6 +324,11 @@ people's:
   the tree this one is taken from (its `main` of 2026-11-27): the launcher
   built into the program, the F1 menu, the stats panel, DLSS and frame
   generation, and the pull requests of its contributors.
+- **Ahyildiz** ([#818](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/818):
+  the reflections held indoors) and **ballsimulation**
+  ([#501](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/501): the big
+  card copies compared where written lately, in the tree and off unless
+  asked for), whose open pull requests to that tree are carried here.
 - And everyone those name: avatarmanz, DexNom, Belobug, Vice-Tay and more.
   Their READMEs are kept here: [VIctory on NVIDIA](docs/README-nvidia.md),
   [foxhound](docs/README-foxhound.md), [fxceless](docs/README-fxceless.md),
