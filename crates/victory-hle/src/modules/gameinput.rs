@@ -1652,7 +1652,7 @@ mod host {
                 .map(|(i, vk)| KeyState {
                     // A scripted letter is the stand-in pad's key of that
                     // name, where a US layout has it (`pad_key`).
-                    scan_code: Some(vk).filter(|_| i < scripted_keys).and_then(super::letter_position).unwrap_or_else(|| {
+                    scan_code: (i < scripted_keys).then_some(vk).and_then(super::letter_position).unwrap_or_else(|| {
                         // SAFETY: plain query.
                         unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) }
                     }),
@@ -2207,7 +2207,7 @@ mod tests {
                 .collect()
         };
         // Nothing given: as the tables say (C the right trigger, F the left stick's press).
-        let pad = fallback_with(&down(&[b'C', b'F', b'W']), &[]);
+        let pad = fallback_with(&down(b"CFW"), &[]);
         assert_eq!((pad.right_trigger, pad.buttons, pad.left_y), (1.0, LEFT_STICK, 1.0));
         let pc = parse_pad_keys("pc");
         assert_eq!(pc.len(), 9);
@@ -2221,7 +2221,7 @@ mod tests {
         // Triggers can be given, a later word replaces an earlier one, nonsense is left out.
         let keys = parse_pad_keys("pc, G=RT ,f=lt, nonsense, Q=, 7=Up, F=Down");
         assert_eq!(keys.iter().filter(|(k, _)| *k == b'F').copied().collect::<Vec<_>>(), [(b'F', PadKey::Button(DOWN))]);
-        let pad = fallback_with(&down(&[b'G', b'7', b'F']), &keys);
+        let pad = fallback_with(&down(b"G7F"), &keys);
         assert_eq!((pad.right_trigger, pad.buttons), (1.0, UP | DOWN));
         assert!(parse_pad_keys("").is_empty());
         // A given letter of the pad's places goes by its place, as the tables' letters do: on an

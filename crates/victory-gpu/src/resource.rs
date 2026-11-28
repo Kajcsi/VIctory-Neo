@@ -2722,6 +2722,7 @@ pub(crate) static SWEPT_US: [std::sync::atomic::AtomicU64; 3] = [const { std::sy
 static HOST_PRESSURE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 #[cfg(windows)]
+#[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
 pub(crate) fn host_pressure_reclaimed() -> [u64; 2] {
     [
         HOST_PRESSURE[0].load(std::sync::atomic::Ordering::Relaxed),

@@ -3435,7 +3435,7 @@ fn page_protection(at: usize) -> Option<u32> {
     // SAFETY: every form of the answer is these bits.
     let flags = unsafe { info.VirtualAttributes.Flags };
     // Bit 0: the page is in memory; bits 4 to 14: its protection then.
-    (ok && flags & 1 != 0).then(|| ((flags >> 4) & 0x7ff) as u32)
+    (ok && flags & 1 != 0).then_some(((flags >> 4) & 0x7ff) as u32)
 }
 
 /// Whether `at` is committed read-write memory now.

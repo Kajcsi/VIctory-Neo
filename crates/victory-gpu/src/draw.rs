@@ -1784,7 +1784,7 @@ impl State {
                 // SAFETY: a live resource.
                 let d = unsafe { texture.GetDesc() };
                 if d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && matches!(d.Format.0, 27..=29) {
-                    crate::mirror::note_colour(resource as usize);
+                    crate::mirror::note_colour(resource);
                     return;
                 }
             }
