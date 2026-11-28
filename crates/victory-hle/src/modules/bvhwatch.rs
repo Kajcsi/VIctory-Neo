@@ -121,6 +121,8 @@ const _: () = assert!(size_of::<Geometry>() == 56);
 
 /// `PERFORM_UPDATE`: a refit of a structure built before.
 const UPDATE: u32 = 0x20;
+/// Bytes of one element of a batched build (see [`build_batched`]).
+const BATCHED_ELEMENT: usize = 80;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -245,7 +247,7 @@ fn counted(f: impl FnOnce(&mut Counts)) {
         "ray-tracing structures the title asked its builder for, per second over {secs:.1} s (VICTORY_BVH_WATCH): \
          sizes asked {:.0}, batched builds {:.0} calls, rehydrations {:.0} calls ({:.0} structures), copies {:.0}; \
          bottom level {:.0} ({:.0} of them refits) of {:.0} geometries and {:.0} triangles (the largest one {} triangles, {:.0} box geometries); \
-         top level {:.0} ({:.0} refits) of {:.0} instances; {:.0} batched elements were not read (only a batch's first is);          sizes were asked for {:.0} bottom level structures of {:.0} triangles and {:.0} top level ones of {:.0} instances",
+         top level {:.0} ({:.0} refits) of {:.0} instances; {:.0} batched elements did not read as a description;          sizes were asked for {:.0} bottom level structures of {:.0} triangles and {:.0} top level ones of {:.0} instances",
         per(c.calls[0]),
         per(c.calls[1]),
         per(c.calls[2]),
@@ -304,10 +306,12 @@ extern "C" fn prebuild_info(this: *mut c_void, inputs: *const Inputs, stream: *c
 }
 
 /// `XboxBvhBuilder::BuildRaytracingAccelerationStructureBatched2X(list, count, descs)`.
-/// The element is an Xbox structure whose layout is not public; it is taken
-/// to begin with the build's description (destination, inputs, source,
-/// scratch), which is checked as it is read. The first calls are also written
-/// out as words, to find the element's size.
+/// The element is an Xbox structure whose layout is not public. As the title
+/// fills it (the first calls' words, run w15b_cell) it is ten 64-bit words:
+/// the build's description (destination, inputs, source, scratch: six words),
+/// a count of post-build descriptions with a pointer to them, and two words
+/// that were zero. Each element's inputs are checked as they are read; the
+/// first calls are still written out as words.
 extern "C" fn build_batched(this: *mut c_void, list: *mut c_void, count: u32, descs: *const c_void) {
     static SHOWN: AtomicUsize = AtomicUsize::new(0);
     if count != 0 && SHOWN.fetch_add(1, Relaxed) < 6 {
@@ -319,10 +323,11 @@ extern "C" fn build_batched(this: *mut c_void, list: *mut c_void, count: u32, de
     }
     counted(|c| {
         c.calls[1] += 1;
-        // Only the first element: the stride to the next is not known yet.
-        match read::<Build>(descs as usize) {
-            Some(b) if count != 0 && tally(c, &b.inputs) => c.unread += u64::from(count - 1),
-            _ => c.unread += u64::from(count),
+        for n in 0..count as usize {
+            match read::<Build>(descs as usize + n * BATCHED_ELEMENT) {
+                Some(b) if tally(c, &b.inputs) => {}
+                _ => c.unread += 1,
+            }
         }
     });
     if let Some(f) = original(1) {
