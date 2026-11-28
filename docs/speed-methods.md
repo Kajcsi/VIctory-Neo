@@ -27,6 +27,7 @@ median, 31 to 32 at the 95th percentile, 35 to 36 at the 99th), and 40 with the 
 | Method | Where it comes from | Measured |
 |---|---|---|
 | Profile-guided optimisation of the layer (counts taken in this scene; sixteen codegen units, since with one the optimiser ran over twenty minutes on the last crate and was stopped) | browsers, game engines, compilers themselves | 38.5 and 38.8 against 39.3, 39.0 and 38.8 in turn: nothing. (The build that takes the counts runs the scene at 29.4.) |
+| Another linker (the toolchain's `rust-lld`) | build systems of large games | a build's matter only: the last crate again in 42 s against 44 s with the default linker, nearly all of it the compiler's own whole-program step. Not run in the game |
 | Half the pixels to draw (DLSS Performance, the scene at 960x540) | every modern game; dynamic resolution | 39.7 against 39.4 (Quality: 39.5). **The frame is not the card's** |
 | The NVIDIA driver's "prefer maximum performance" for the program, in place of the keep-awake loop | driver tweak guides | 38.2 against 39.4: the card was in its highest state before (P0 in 66 of 71 two-second samples, in 82 of 85 with the setting) |
 | That driver setting and the loop together | | 34.2, as the loop alone |
