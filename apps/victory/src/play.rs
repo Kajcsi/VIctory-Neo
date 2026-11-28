@@ -104,17 +104,22 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_AMBIENT", "0.8"),
     ("VICTORY_AMBIENT_AIR", "1.5"),
     ("VICTORY_AMBIENT_SPECULAR", "1"),
+    // Indoors, without it: the reflections the title resolves hold the sky's light (a
+    // terrarium's glass, a table top and a floor show white), and the dust in the air is lit
+    // as under the open sky (white specks)
+    ("VICTORY_AMBIENT_REFLECT", "1"),
+    ("VICTORY_AMBIENT_REFLECT_IN", "CS_TemporalResolve2_Opaque,CS_TemporalResolve1_Alpha"),
+    ("VICTORY_AMBIENT_ALPHA", "4"),
     // Pixel programs keep the console's early depth test
     ("VICTORY_EARLY_DEPTH", "1"),
     // Left out: the decal heap's defragmentation and the heat-haze pass
     ("VICTORY_LEAVE_OUT", "02384a60fda6f2d0,731a39171b568298"),
     // Pipelines the title makes are written down, for `victory warm`
     ("VICTORY_PIPELINE_BOOK", "1"),
-    // Memory stack (skornuta): texture slots left unused are given back, old command allocators
-    // are taken anew, small buffers share card memory (off since .8; on again 2026-11-28)
-    ("VICTORY_SLOT_EVICT", "1"),
-    ("VICTORY_ALLOCATOR_TRIM", "1"),
-    ("VICTORY_BUDGET_PACK", "1"),
+    // (The tree this is built on turns the memory stack on here: VICTORY_SLOT_EVICT,
+    // VICTORY_ALLOCATOR_TRIM, VICTORY_BUDGET_PACK. Not in Neo: in the prologue's cell on an
+    // RTX 3090 Ti it took 38.5 frames a second where 39.4 ran without, and the process held as
+    // much memory either way; `--set VICTORY_SLOT_EVICT=1` and so on turn it on.)
     // Neo, measured in the prologue's cell on an RTX 3090 Ti and a Ryzen 9 9950X3D (README):
     // the title's write faults open their block without the write watch's one lock, and a
     // store that faults is done beside the guard (one that changes nothing is left out)
