@@ -44,6 +44,9 @@ const LEGACY_UI_HEIGHT: u32 = 2160;
 /// 0x4000000`, the Series X value (Series S: `0x5200000`, picked by
 /// `cmovne` on the title's Series S check).
 const UI_POOL: u32 = 0x0247_ad4a;
+/// Series S's value right before it (`mov eax, 0x5200000`): two 3840x2160
+/// legacy surfaces and two 1920x1080 targets.
+const UI_POOL_S: u32 = 0x0247_ad45;
 const TEMPORAL_SCALE: u32 = 0x028f_1e7e;
 /// The settings collection's copy (`0x1D70750`), which every settings store
 /// goes through (the init's apply, the runtime updates, the backups): its
@@ -109,7 +112,15 @@ fn ui_surface_bytes(width: u32, height: u32) -> Result<u64> {
 
 /// Patches `image` for a 2560x1440 output; the scene is drawn at 2560x1440,
 /// or at 1920x1080 with `render_1080p`. Returns the scene's size.
-pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool) -> Result<(u32, u32)> {
+///
+/// `series_s`: for the Series S profile (VIctory-Neo). Its preset has the
+/// legacy UI flag and the legacy UI size already, so the settings' store
+/// changes its output size alone (1920x1080 to 2560x1440); its UI pool is
+/// the other constant of the same choice; and its scene stays at the
+/// console's 2/3 of the output (1707x960) unless an upscaler mode sets it
+/// ([`prepare_upscaler`]): the rest of the preset, which is what makes that
+/// profile the lighter one, is untouched.
+pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool, series_s: bool) -> Result<(u32, u32)> {
     ensure!(
         image.original_hash.to_hex().as_str() == RETAIL_BUILD,
         "1440p output is only known for the retail build {RETAIL_BUILD}"
@@ -133,6 +144,11 @@ pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool) -> Result<(
     let pool = field::<5>(image, UI_POOL)?;
     ensure!(*pool == [0xb9, 0, 0, 0, 4], "unexpected Series X UI pool size");
     pool[1..].copy_from_slice(&pool_size.to_le_bytes());
+    if series_s {
+        let pool = field::<5>(image, UI_POOL_S)?;
+        ensure!(*pool == [0xb8, 0, 0, 0x20, 5], "unexpected Series S UI pool size");
+        pool[1..].copy_from_slice(&pool_size.to_le_bytes());
+    }
 
     // The output settings as Series S's preset has them (legacy UI flag 1,
     // legacy UI size 3840x2160), with a 2560x1440 output, written into the
@@ -148,8 +164,15 @@ pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool) -> Result<(
 
     let scale = field::<4>(image, TEMPORAL_SCALE)?;
     ensure!(*scale == (2.0f32 / 3.0).to_le_bytes(), "unexpected Series X temporal scene scale");
-    let (render_width, render_height) = if render_1080p { (1920, 1080) } else { (WIDTH, HEIGHT) };
-    *scale = (render_width as f32 / WIDTH as f32).to_le_bytes();
+    let (render_width, render_height) = match (series_s, render_1080p) {
+        (_, true) => (1920, 1080),
+        (false, false) => (WIDTH, HEIGHT),
+        // Series S: the scale stays the stock 2/3.
+        (true, false) => (WIDTH * 2 / 3, HEIGHT * 2 / 3),
+    };
+    if !(series_s && !render_1080p) {
+        *scale = (render_width as f32 / WIDTH as f32).to_le_bytes();
+    }
     // The Settings preview panels' viewport (`0x58048D4`) loads the legacy
     // UI size, which is right with the legacy flag set: left stock.
     Ok((render_width, render_height))
@@ -241,14 +264,19 @@ mod tests {
             return;
         };
         let bytes = std::fs::read(path).unwrap();
-        for (render_1080p, scene) in [(false, (2560, 1440)), (true, (1920, 1080))] {
+        for (render_1080p, series_s, scene) in
+            [(false, false, (2560, 1440)), (true, false, (1920, 1080)), (false, true, (1706, 960)), (true, true, (1920, 1080))]
+        {
             let mut image = victory_loader::prepare(&bytes).unwrap();
-            assert_eq!(prepare(&mut image, render_1080p).unwrap(), scene);
+            assert_eq!(prepare(&mut image, render_1080p, series_s).unwrap(), scene);
             assert!(same(&field::<16>(&mut image, SDR_MODE).unwrap()[..], STOCK_SDR_MODE));
             let scale = f32::from_le_bytes(*field::<4>(&mut image, TEMPORAL_SCALE).unwrap());
             assert_eq!((WIDTH as f32 * scale) as u32, scene.0);
             // The UI pool holds two legacy surfaces and two 1440p targets.
             assert_eq!(*field::<5>(&mut image, UI_POOL).unwrap(), [0xb9, 0x00, 0x00, 0xe0, 0x05]);
+            // Series S's pool is the same one; without that profile its constant is left.
+            let s_pool = if series_s { [0xb8, 0x00, 0x00, 0xe0, 0x05] } else { [0xb8, 0x00, 0x00, 0x20, 0x05] };
+            assert_eq!(*field::<5>(&mut image, UI_POOL_S).unwrap(), s_pool);
             // The settings copy jumps to the cave, whose jump comes back
             // right after the patched site.
             assert_eq!(*field::<SETTINGS_COPY_LEN>(&mut image, SETTINGS_COPY).unwrap(), settings_copy_bytes().unwrap());
@@ -258,7 +286,7 @@ mod tests {
             let back = i32::from_le_bytes(code[code.len() - 4..].try_into().unwrap());
             assert_eq!((SETTINGS_CAVE + code.len() as u32).wrapping_add_signed(back), SETTINGS_COPY + SETTINGS_COPY_LEN as u32);
             // Patched once, the image is no longer the stock one: refused.
-            assert!(prepare(&mut image, render_1080p).is_err());
+            assert!(prepare(&mut image, render_1080p, series_s).is_err());
         }
     }
 
@@ -272,11 +300,11 @@ mod tests {
             return;
         };
         let bytes = std::fs::read(path).unwrap();
-        for native in [false, true] {
+        for (native, series_s) in [(false, false), (true, false), (true, true)] {
             for mode in [Mode::Dlaa, Mode::Quality, Mode::Balanced, Mode::Performance, Mode::UltraPerformance] {
                 let mut image = victory_loader::prepare(&bytes).unwrap();
                 if native {
-                    prepare(&mut image, false).unwrap();
+                    prepare(&mut image, false, series_s).unwrap();
                 }
                 prepare_upscaler(&mut image, mode).unwrap();
                 assert_eq!(*field::<8>(&mut image, RENDERER_SELECTION).unwrap(), [0xb8, 7, 0, 0, 0, 0x90, 0x90, 0x90]);
