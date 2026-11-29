@@ -1110,6 +1110,24 @@ impl State {
 }
 
 #[cfg(windows)]
+/// Whether the active input path uses the keys pictured by the stock prompt renderer.
+pub fn uses_stock_key_prompts() -> bool {
+    stock_key_prompts_for(
+        native_mouse_enabled(),
+        std::env::var_os("VICTORY_MNK_BINDINGS").is_some(),
+    )
+}
+
+/// [`uses_stock_key_prompts`] for native mouse aiming and a bindings file.
+#[cfg(windows)]
+fn stock_key_prompts_for(native_mouse: bool, bindings_set: bool) -> bool {
+    // With F1's MOUSE AND KEYBOARD the launcher supplies a bindings file. Only
+    // the legacy sampler consumes that profile in fallback_for_seat, and only
+    // with native mouse aiming off; the stand-in pad otherwise reads its own keys.
+    native_mouse || !bindings_set
+}
+
+#[cfg(windows)]
 fn host() -> Box<dyn Source> {
     Box::new(host::Host::default())
 }
@@ -3362,6 +3380,18 @@ mod tests {
         let rest = current(hub, GAMEPAD_KIND, FALLBACK).unwrap();
         assert_eq!(pad(rest), PadState::default());
         release(rest);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn prompt_art_matches_the_active_input_path() {
+        use super::stock_key_prompts_for;
+        assert!(stock_key_prompts_for(false, false));
+        assert!(stock_key_prompts_for(true, false));
+        // Native mouse aiming reads the stand-in pad, whatever the profile.
+        assert!(stock_key_prompts_for(true, true));
+        // The legacy sampler reads the profile, whose keys may differ.
+        assert!(!stock_key_prompts_for(false, true));
     }
 
     #[test]
