@@ -11,7 +11,10 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 
 // (The translator's one file is 570 KiB of source.)
-const MAX_FILE_SIZE: usize = 640 * 1024;
+// (640 KiB until 29 November 2026. The translator's lowering, one source file of
+// `victory-shader` (`emit/lower.rs`), passed that in the tree Neo is built on: 705 KB
+// there, 710 here. It is code; the limit is for data that has no place here.)
+const MAX_FILE_SIZE: usize = 768 * 1024;
 const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[

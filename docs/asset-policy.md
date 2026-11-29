@@ -34,6 +34,15 @@ by the project owner's decision (2026-11-23), entered as an exception in
 repository's licence does not cover them. Nothing else of this kind is
 accepted.
 
+## Pictures in the README (2026-11-29)
+
+The README shows four screenshots of this build's own picture. They are not
+stored in this tree: they are attached to the release `readme-pictures` of
+the repository and linked from the README, by the repository owner's
+decision of 2026-11-29. Nothing else follows from that: no picture of the
+game is accepted in the tree, in issues or in pull requests, and the check
+in `xtask/src/policy.rs` refuses image files as before.
+
 ## Where data lives
 
 Outside the repository, configured in `victory.toml`: `game_dir` (the
@@ -45,7 +54,7 @@ user's dump), `test_titles`, and `cache_dir` for everything derived
 1. `.gitignore` keeps common data types out of `git status`.
 2. `cargo xtask policy` (run by the pre-commit hook; install with
    `cargo xtask install-hooks`) is an allowlist: files must have an allowed
-   type, be under 640 KiB, contain no binary data or known binary
+   type, be under 768 KiB, contain no binary data or known binary
    signatures, and hold no long hex/base64 runs. Exceptions need an entry
    with a reason in `xtask/src/policy.rs`.
 3. At runtime, everything that writes derived data calls
