@@ -10239,7 +10239,7 @@ impl Meter {
                     let [gone, gone_bytes] = [2, 3].map(|i| crate::resource::KINDS[i].load(Ordering::Relaxed));
                     let [for_pc, for_pc_bytes] = crate::resource::host_pressure_reclaimed();
                     tracing::info!(
-                        "idle host copies of textures let go since the start: {gone} ({} MB), {for_pc} of them ({} MB) for the                          PC's memory, their title memory no longer mapped; the PC's rule is {}",
+                        "idle host copies of textures let go since the start: {gone} ({} MB), {for_pc} of them ({} MB) for the PC's memory, their title memory no longer mapped; the PC's rule is {}",
                         gone_bytes >> 20,
                         for_pc_bytes >> 20,
                         match crate::residency::host_texture_idle_ms() {
