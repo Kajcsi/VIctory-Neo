@@ -592,29 +592,37 @@ extern "system" fn window_proc(
                 return 0;
             }
         }
-        wm::WM_KEYDOWN if (lparam & (1 << 30)) == 0 && !f1_open => match wparam as u32 {
-            0x77 if super::gameinput::native_mouse_enabled() => {
-                // VK_F8 toggles vehicle camera auto-center bypass
-                crate::mousehook::toggle_vehicle_auto_center();
-                return 0;
+        // Native mouse aiming's keys, only while it is on. Upstream's F8 and F9 are
+        // Neo's already (F8 a soft texture flush, F7 a hard one, F9 a frame capture;
+        // F1 the menu, F3 the panel): here F5 and F6, which nothing reads (F4 is
+        // beside Alt+F4, F10 opens the window menu, F12 is the debugger's).
+        wm::WM_KEYDOWN
+            if (lparam & (1 << 30)) == 0 && !f1_open && super::gameinput::native_mouse_enabled() =>
+        {
+            match wparam as u32 {
+                0x75 => {
+                    // VK_F6 toggles vehicle camera auto-center bypass
+                    crate::mousehook::toggle_vehicle_auto_center();
+                    return 0;
+                }
+                0x74 => {
+                    // VK_F5 toggles manual capture override
+                    super::gameinput::toggle_user_mouse_capture(hwnd);
+                    return 0;
+                }
+                0xDB => {
+                    // '[' decreases sensitivity
+                    super::gameinput::adjust_mouse_sensitivity(1.0 / 1.15);
+                    return 0;
+                }
+                0xDD => {
+                    // ']' increases sensitivity
+                    super::gameinput::adjust_mouse_sensitivity(1.15);
+                    return 0;
+                }
+                _ => {}
             }
-            0x78 => {
-                // VK_F9 toggles manual capture override
-                super::gameinput::toggle_user_mouse_capture(hwnd);
-                return 0;
-            }
-            0xDB if super::gameinput::native_mouse_enabled() => {
-                // '[' decreases sensitivity
-                super::gameinput::adjust_mouse_sensitivity(1.0 / 1.15);
-                return 0;
-            }
-            0xDD if super::gameinput::native_mouse_enabled() => {
-                // ']' increases sensitivity
-                super::gameinput::adjust_mouse_sensitivity(1.15);
-                return 0;
-            }
-            _ => {}
-        },
+        }
         wm::WM_ACTIVATE => {
             let active = wparam & 0xffff != wm::WA_INACTIVE as usize;
             capture_mouse(hwnd, active);

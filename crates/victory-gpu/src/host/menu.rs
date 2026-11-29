@@ -558,10 +558,15 @@ impl Menu {
         ITEMS.iter().position(|i| i.var == var).map_or("", |i| self.values[i].as_str())
     }
 
-    /// Row `row` is left out: the picture row of the console not picked.
+    /// Row `row` is left out: the picture row of the console not picked, and
+    /// VEHICLE AUTO-CENTER unless native mouse aiming is on (`VICTORY_NATIVE_MOUSE=1`).
     fn hidden(&self, row: usize) -> bool {
+        static NATIVE_MOUSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let native = *NATIVE_MOUSE.get_or_init(|| std::env::var_os("VICTORY_NATIVE_MOUSE").is_some_and(|v| v == "1"));
         let series_s = self.value(CONSOLE) == "series-s";
-        ITEMS.get(row).is_some_and(|i| if series_s { i.var == X_RES } else { i.var == S_RES })
+        ITEMS.get(row).is_some_and(|i| {
+            (if series_s { i.var == X_RES } else { i.var == S_RES }) || (i.var == "VICTORY_VEHICLE_AUTO_CENTER" && !native)
+        })
     }
 
     /// The rows shown, settings then actions.

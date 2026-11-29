@@ -1,6 +1,13 @@
 //! Native 1:1 mouse camera aiming hook for Grand Theft Auto VI
-//! (build 1.0.2.1; RVAs from the preferred base `0x140000000`), enabled by
-//! default (`VICTORY_NATIVE_MOUSE=0` disables it).
+//! (build 1.0.2.1; RVAs from the preferred base `0x140000000`), off unless
+//! `VICTORY_NATIVE_MOUSE=1` (unset, nothing of the title is read or
+//! patched, and the mouse is Neo's stick mouse look).
+//!
+//! Guards: the hook goes in only where the title's image can be read at
+//! every global below and its code is the expected prologue and call; the
+//! title's objects behind those globals (HUD, modal and seat tables, the
+//! entity pools, the camera's own objects) are read through the kernel
+//! ([`peek`]), so a stale or wrong pointer reads as nothing, not a fault.
 //!
 //! Hooks `look_pull_140e4e3d0` (`0x140e4e3d0`), the single unified consumer
 //! that populates the `LookInputBlock` `(dHeading, dPitch)` radian deltas for
@@ -18,6 +25,12 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use victory_loader::callhook::{self, Regs};
 
 use crate::modules::gameinput;
+
+/// A `T` of the title's at `at`, `None` where it cannot all be read (the
+/// kernel copies it: [`crate::modules::bvhwatch::read`]).
+fn peek<T: Copy>(at: u64) -> Option<T> {
+    crate::modules::bvhwatch::read::<T>(usize::try_from(at).ok()?)
+}
 
 const PREFERRED: usize = 0x1_4000_0000;
 const LOOK_PULL: usize = 0x00e4_e3d0;
@@ -114,7 +127,7 @@ pub fn sync_vehicle_auto_center_from_env() {
     AUTO_CENTER_DISABLED.store(env_auto_center_disabled(), Ordering::Relaxed);
 }
 
-/// Toggles vehicle camera auto-center bypass (`F8` hotkey) and syncs the
+/// Toggles vehicle camera auto-center bypass (`F6` hotkey) and syncs the
 /// environment variable so the F1 menu stays consistent. Returns the new
 /// `disabled` state (`true` = auto-center bypassed).
 pub fn toggle_vehicle_auto_center() -> bool {
@@ -133,7 +146,7 @@ pub fn toggle_vehicle_auto_center() -> bool {
     }
     tracing::info!(
         auto_center_disabled = disabled,
-        "vehicle camera auto-center toggled (F8)"
+        "vehicle camera auto-center toggled (F6)"
     );
     disabled
 }
@@ -182,6 +195,10 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
 
     let (dx, dy) = gameinput::take_mouse_delta_for_block(block as usize);
     if dx == 0 && dy == 0 {
+        return;
+    }
+    // The block's `+0x00..+0x95`, read and written below, are there.
+    if peek::<[u8; 0x95]>(block).is_none() {
         return;
     }
 
@@ -242,15 +259,16 @@ unsafe fn reset_spring(spring: *mut u8, val: f32) {
 }
 
 unsafe fn apply_auto_center_hold(ac: u64, cur_h: f32, cur_p: f32) {
-    if !ptr_ok(ac) {
+    // The object's `+0x00..+0x17c`, written below, are there.
+    if !ptr_ok(ac) || peek::<[u8; 0x17c]>(ac).is_none() {
         return;
     }
     let out = [cur_h, cur_p, 0.0f32, 0.0f32];
     // SAFETY: `ac` is a live `camFollowAutoCenter` instance whose layout matches
-    // `0x140b69900` (`Update`) and `0x140b6a610` (`Reset`).
+    // `0x140b69900` (`Update`) and `0x140b6a610` (`Reset`), readable as checked.
     unsafe {
         let out_ptr = ((ac + 0xe8) as *const u64).read_unaligned();
-        if ptr_ok(out_ptr) {
+        if ptr_ok(out_ptr) && peek::<[f32; 4]>(out_ptr).is_some() {
             (out_ptr as *mut [f32; 4]).write_unaligned(out);
         }
         let ac_ptr = ac as *mut u8;
@@ -281,17 +299,15 @@ unsafe extern "C" fn auto_center_before(regs: *mut Regs) {
     if after == 0 {
         return;
     }
-    // SAFETY: `ac + 0xd8` and `ac + 0xe0` hold pointers to current heading and pitch floats.
-    let (cur_h, cur_p) = unsafe {
-        let h_ptr = ((ac + 0xd8) as *const u64).read_unaligned();
-        let p_ptr = ((ac + 0xe0) as *const u64).read_unaligned();
-        if !ptr_ok(h_ptr) || !ptr_ok(p_ptr) {
-            return;
-        }
-        (
-            (h_ptr as *const f32).read_unaligned(),
-            (p_ptr as *const f32).read_unaligned(),
-        )
+    // `ac + 0xd8` and `ac + 0xe0` hold pointers to current heading and pitch floats.
+    let (Some(h_ptr), Some(p_ptr)) = (peek::<u64>(ac + 0xd8), peek::<u64>(ac + 0xe0)) else {
+        return;
+    };
+    if !ptr_ok(h_ptr) || !ptr_ok(p_ptr) {
+        return;
+    }
+    let (Some(cur_h), Some(cur_p)) = (peek::<f32>(h_ptr), peek::<f32>(p_ptr)) else {
+        return;
     };
     if !cur_h.is_finite() || !cur_p.is_finite() {
         return;
@@ -313,45 +329,86 @@ unsafe extern "C" fn auto_center_after(_rax: u64, slot: *mut u64) {
     });
 }
 
+/// `n` bytes of the image at `rva`, for the log; empty where they cannot be read.
 fn bytes(base: usize, rva: usize, n: usize) -> Vec<u8> {
-    // SAFETY: within mapped `.text`.
-    unsafe { std::slice::from_raw_parts((base + rva) as *const u8, n) }.to_vec()
+    (0..n).map_while(|i| peek::<u8>((base + rva + i) as u64)).collect()
+}
+
+/// Every global of the title's this hook reads, and each code site it
+/// patches, with its bytes; [`install`] refuses an image where one of them
+/// cannot be read (a different title, or a smaller image).
+const IMAGE_READS: [(usize, usize); 17] = [
+    (LOOK_PULL, LOOK_PULL_PROLOGUE.len()),
+    (AUTO_CENTER_CALL_SITE, 5),
+    (ENGINE_TIME_MS, 4),
+    (UI_FRONTEND_ACTIVE, 1),
+    (USER_PAUSE, 1),
+    (MENU_PAUSE, 1),
+    (SYS_PAUSE, 1),
+    (EXTRA_PAUSE, 4),
+    (UI_MODAL_MGR, 8),
+    (LOCAL_PLAYER, 8),
+    (UI_HUD_MGR, 8),
+    (PED_COMP_STRIDE, 4),
+    (PED_COMP_MAP, 8),
+    (PED_COMP_POOLS, 8),
+    (PED_POOL, 8),
+    (ENTITY_POOL_PED, 8),
+    // The registry's rows for every type index a handle can name (`>> 17 & 0x1f`).
+    (GLOBAL_COMP_REGISTRY, 32 * GLOBAL_COMP_REG_STRIDE),
+];
+
+/// The first of [`IMAGE_READS`] that cannot be read at `base`.
+fn unreadable_image(base: usize) -> Option<usize> {
+    IMAGE_READS.iter().find_map(|&(rva, n)| {
+        let (first, last) = ((base + rva) as u64, (base + rva + n - 1) as u64);
+        (peek::<u8>(first).is_none() || peek::<u8>(last).is_none()).then_some(rva)
+    })
 }
 
 unsafe fn hud_comp_visible(base: usize, entries: u64, count: usize, hash: u32) -> bool {
+    // The sorted table is one block: its first and last entries are there.
+    if count == 0
+        || peek::<[u8; 16]>(entries).is_none()
+        || peek::<[u8; 16]>(entries + ((count - 1) * 16) as u64).is_none()
+    {
+        return false;
+    }
     let mut lo = 0usize;
     let mut hi = count;
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        // SAFETY: caller verified `entries` points into a `count`-entry sorted table.
+        // SAFETY: caller verified `entries` points into a `count`-entry sorted table,
+        // whose ends are readable (above).
         let entry = entries + (mid * 16) as u64;
         let entry_hash = unsafe { (entry as *const u32).read_unaligned() };
         match entry_hash.cmp(&hash) {
             std::cmp::Ordering::Less => lo = mid + 1,
             std::cmp::Ordering::Greater => hi = mid,
             std::cmp::Ordering::Equal => {
+                // SAFETY: the table's entry, as above.
                 let comp = unsafe { ((entry + 8) as *const u64).read_unaligned() };
                 if !ptr_ok(comp) {
                     return false;
                 }
-                let vtbl = unsafe { (comp as *const u64).read_unaligned() };
+                let Some(vtbl) = peek::<u64>(comp) else {
+                    return false;
+                };
                 if !ptr_ok(vtbl) {
                     return false;
                 }
-                let vfn = unsafe { ((vtbl + 0x28) as *const u64).read_unaligned() };
-                if vfn != (base + HUD_STD_STATE_VFN) as u64 {
+                if peek::<u64>(vtbl + 0x28) != Some((base + HUD_STD_STATE_VFN) as u64) {
                     return false;
                 }
                 // Matches `0x1452295a0`: state == 2, suppress == 0, and visibility bits `((vis & 2) != 0) || ((vis & 1) == 0)`.
-                let state = unsafe { ((comp + 0x3a) as *const u8).read() };
-                if state != 2 {
+                let (Some(vis), Some(suppress), Some(state)) =
+                    (peek::<u32>(comp + 0x34), peek::<u16>(comp + 0x38), peek::<u8>(comp + 0x3a))
+                else {
+                    return false;
+                };
+                if state != 2 || suppress != 0 {
                     return false;
                 }
-                let suppress = unsafe { ((comp + 0x38) as *const u16).read_unaligned() };
-                if suppress != 0 {
-                    return false;
-                }
-                let vis = unsafe { ((comp + 0x34) as *const u32).read_unaligned() };
                 return (vis & 2) != 0 || (vis & 1) == 0;
             }
         }
@@ -382,8 +439,8 @@ pub fn is_radial_wheel_active() -> bool {
         }
         let mgr = ((base + UI_HUD_MGR) as *const u64).read_unaligned();
         if ptr_ok(mgr) {
-            let entries = ((mgr + 0x20) as *const u64).read_unaligned();
-            let count = ((mgr + 0x28) as *const u16).read_unaligned() as usize;
+            let entries = peek::<u64>(mgr + 0x20).unwrap_or(0);
+            let count = peek::<u16>(mgr + 0x28).map_or(0, usize::from);
             if (1..=4096).contains(&count) && ptr_ok(entries) {
                 if hud_comp_visible(base, entries, count, HUD_PAUSE_MENU)
                     || hud_comp_visible(base, entries, count, HUD_SHOP_MENU)
@@ -421,8 +478,8 @@ pub fn is_menu_or_paused() -> bool {
         }
         let mgr = ((base + UI_HUD_MGR) as *const u64).read_unaligned();
         if ptr_ok(mgr) {
-            let entries = ((mgr + 0x20) as *const u64).read_unaligned();
-            let count = ((mgr + 0x28) as *const u16).read_unaligned() as usize;
+            let entries = peek::<u64>(mgr + 0x20).unwrap_or(0);
+            let count = peek::<u16>(mgr + 0x28).map_or(0, usize::from);
             if (1..=4096).contains(&count) && ptr_ok(entries) {
                 if hud_comp_visible(base, entries, count, HUD_PAUSE_MENU)
                     || hud_comp_visible(base, entries, count, HUD_SHOP_MENU)
@@ -438,7 +495,7 @@ pub fn is_menu_or_paused() -> bool {
             return true;
         }
         let modal_mgr = ((base + UI_MODAL_MGR) as *const u64).read_unaligned();
-        if ptr_ok(modal_mgr) && ((modal_mgr + 0x14) as *const u32).read_unaligned() != 0 {
+        if ptr_ok(modal_mgr) && peek::<u32>(modal_mgr + 0x14).is_some_and(|n| n != 0) {
             return true;
         }
     }
@@ -463,20 +520,19 @@ unsafe fn ecs_slot_ptr(
     {
         return None;
     }
-    // SAFETY: `map` and `pools` were validated with `ptr_ok_u16`/`ptr_ok`, and `comp_id < stride`.
-    unsafe {
-        let slot = (map as *const u16).add(ent_idx * stride + comp_id).read_unaligned();
-        if slot == 0xffff {
-            return None;
-        }
-        let pool_base = ((pools + (comp_id * 16) as u64) as *const u64).read_unaligned();
-        let elem_size = ((pools + (comp_id * 16 + 8) as u64) as *const u64).read_unaligned();
-        if !ptr_ok(pool_base) || !(1..=0x4_0000).contains(&elem_size) {
-            return None;
-        }
-        let comp = pool_base.checked_add(u64::from(slot).checked_mul(elem_size)?)?;
-        ptr_ok(comp).then_some(comp)
+    // `map` and `pools` were validated with `ptr_ok_u16`/`ptr_ok`, and `comp_id < stride`;
+    // what they point at is read through the kernel.
+    let slot = peek::<u16>(map + ((ent_idx * stride + comp_id) * 2) as u64)?;
+    if slot == 0xffff {
+        return None;
     }
+    let pool_base = peek::<u64>(pools + (comp_id * 16) as u64)?;
+    let elem_size = peek::<u64>(pools + (comp_id * 16 + 8) as u64)?;
+    if !ptr_ok(pool_base) || !(1..=0x4_0000).contains(&elem_size) {
+        return None;
+    }
+    let comp = pool_base.checked_add(u64::from(slot).checked_mul(elem_size)?)?;
+    ptr_ok(comp).then_some(comp)
 }
 
 unsafe fn typed_ecs_comp(
@@ -521,69 +577,61 @@ unsafe fn ped_from_pool_ref(base: usize, ped_ref: u32) -> Option<u64> {
     if idx == INVALID_HANDLE_IDX {
         return None;
     }
-    // SAFETY: reads `CPed::ms_pPool` (`0x144eb3809`) or `ENTITY_POOLS[3]` guarded by `ptr_ok` & masks.
-    unsafe {
-        let mut pool = ((base + PED_POOL) as *const u64).read_unaligned();
-        if !ptr_ok(pool) {
-            pool = ((base + ENTITY_POOL_PED) as *const u64).read_unaligned();
-        }
-        if !ptr_ok(pool) {
-            return None;
-        }
-        let storage = (pool as *const u64).read_unaligned();
-        let elem_size = u64::from(((pool + 0x08) as *const u32).read_unaligned());
-        let flags_ptr = ((pool + 0x28) as *const u64).read_unaligned();
-        let occ_mask = ((pool + 0x30) as *const u32).read_unaligned();
-        if !ptr_ok(storage)
-            || !ptr_ok(flags_ptr)
-            || occ_mask == 0
-            || !(1..=0x4_0000).contains(&elem_size)
-        {
-            return None;
-        }
-        let flag = ((flags_ptr + u64::from(idx) * 4) as *const u32).read_unaligned();
-        if (flag & occ_mask) != occ_mask || (flag & 0x07fe_0000) != (ped_ref & 0xfffe_0000) {
-            return None;
-        }
-        let ped = storage.checked_add(u64::from(idx).checked_mul(elem_size)?)?;
-        if ptr_ok(ped) && ((ped + 0x30) as *const u8).read() == ENTITY_TYPE_PED {
-            Some(ped)
-        } else {
-            None
-        }
+    // SAFETY: reads `CPed::ms_pPool` (`0x144eb3809`) or `ENTITY_POOLS[3]`, globals of the image.
+    let mut pool = unsafe { ((base + PED_POOL) as *const u64).read_unaligned() };
+    if !ptr_ok(pool) {
+        // SAFETY: as above.
+        pool = unsafe { ((base + ENTITY_POOL_PED) as *const u64).read_unaligned() };
     }
+    if !ptr_ok(pool) {
+        return None;
+    }
+    let storage = peek::<u64>(pool)?;
+    let elem_size = u64::from(peek::<u32>(pool + 0x08)?);
+    let flags_ptr = peek::<u64>(pool + 0x28)?;
+    let occ_mask = peek::<u32>(pool + 0x30)?;
+    if !ptr_ok(storage)
+        || !ptr_ok(flags_ptr)
+        || occ_mask == 0
+        || !(1..=0x4_0000).contains(&elem_size)
+    {
+        return None;
+    }
+    let flag = peek::<u32>(flags_ptr + u64::from(idx) * 4)?;
+    if (flag & occ_mask) != occ_mask || (flag & 0x07fe_0000) != (ped_ref & 0xfffe_0000) {
+        return None;
+    }
+    let ped = storage.checked_add(u64::from(idx).checked_mul(elem_size)?)?;
+    (ptr_ok(ped) && peek::<u8>(ped + 0x30) == Some(ENTITY_TYPE_PED)).then_some(ped)
 }
 
 unsafe fn vehicle_ped_is_in(base: usize, local_player: u64, ped_handle: u32) -> Option<u64> {
     if !ptr_ok(local_player) {
         return None;
     }
-    // SAFETY: verifies `local_player` entity type is `CPed` (3), then queries `0x47` (`0x144dd7540`,
+    // Verifies `local_player` entity type is `CPed` (3), then queries `0x47` (`0x144dd7540`,
     // `+0x10 & 0x20` + `+0x898`) with `0x46` (`0x144da10f0`, `+0xdb2 & 1` + `+0xda0`) fallback.
-    unsafe {
-        if ((local_player + 0x30) as *const u8).read() != ENTITY_TYPE_PED {
-            return None;
-        }
-        if let Some(comp47) = ped_ecs_comp(base, ped_handle, PED_COMP_VEHICLE) {
-            let flags = ((comp47 + 0x10) as *const u32).read_unaligned();
-            let veh = ((comp47 + 0x898) as *const u64).read_unaligned();
-            if (flags & PED_IN_VEHICLE_BIT) != 0
-                && ptr_ok(veh)
-                && ((veh + 0x30) as *const u8).read() == ENTITY_TYPE_VEHICLE
-            {
-                return Some(veh);
-            }
-        }
-        if let Some(comp46) = ped_ecs_comp(base, ped_handle, PED_COMP_VEH_ALT)
-            && (((comp46 + 0xdb2) as *const u8).read() & 1) != 0
-        {
-            let veh = ((comp46 + 0xda0) as *const u64).read_unaligned();
-            if ptr_ok(veh) && ((veh + 0x30) as *const u8).read() == ENTITY_TYPE_VEHICLE {
-                return Some(veh);
-            }
-        }
-        None
+    if peek::<u8>(local_player + 0x30)? != ENTITY_TYPE_PED {
+        return None;
     }
+    let is_vehicle = |veh: u64| ptr_ok(veh) && peek::<u8>(veh + 0x30) == Some(ENTITY_TYPE_VEHICLE);
+    // SAFETY: the caller's `base`.
+    if let Some(comp47) = unsafe { ped_ecs_comp(base, ped_handle, PED_COMP_VEHICLE) }
+        && let (Some(flags), Some(veh)) = (peek::<u32>(comp47 + 0x10), peek::<u64>(comp47 + 0x898))
+        && (flags & PED_IN_VEHICLE_BIT) != 0
+        && is_vehicle(veh)
+    {
+        return Some(veh);
+    }
+    // SAFETY: as above.
+    if let Some(comp46) = unsafe { ped_ecs_comp(base, ped_handle, PED_COMP_VEH_ALT) }
+        && peek::<u8>(comp46 + 0xdb2).is_some_and(|f| f & 1 != 0)
+        && let Some(veh) = peek::<u64>(comp46 + 0xda0)
+        && is_vehicle(veh)
+    {
+        return Some(veh);
+    }
+    None
 }
 
 unsafe fn veh_seat_comp(base: usize, veh_handle: u32) -> Option<u64> {
@@ -610,21 +658,27 @@ unsafe fn veh_seat_comp(base: usize, veh_handle: u32) -> Option<u64> {
 }
 
 unsafe fn is_ped_driver_of_vehicle(base: usize, veh: u64, local_player: u64) -> bool {
-    // SAFETY: queries `0x144eb3750` + `0x144eb37f0` `CSeatManager` (`seat_comp + 0x40`)
+    // Queries `0x144eb3750` + `0x144eb37f0` `CSeatManager` (`seat_comp + 0x40`)
     // and resolves the driver seat pool reference via `CPed::ms_pPool`.
-    unsafe {
-        let veh_handle = ((veh + 0x9c) as *const u32).read_unaligned();
-        let Some(seat_comp) = veh_seat_comp(base, veh_handle) else {
-            return false;
-        };
-        let seat_mgr = seat_comp + 0x40;
-        let driver_seat = *(seat_mgr as *const u8) as usize;
-        if driver_seat > 0x0f {
-            return false;
-        }
-        let ped_ref = ((seat_mgr + 0x44 + (driver_seat * 4) as u64) as *const u32).read_unaligned();
-        ped_from_pool_ref(base, ped_ref) == Some(local_player)
+    let Some(veh_handle) = peek::<u32>(veh + 0x9c) else {
+        return false;
+    };
+    // SAFETY: the caller's `base`.
+    let Some(seat_comp) = (unsafe { veh_seat_comp(base, veh_handle) }) else {
+        return false;
+    };
+    let seat_mgr = seat_comp + 0x40;
+    let Some(driver_seat) = peek::<u8>(seat_mgr).map(usize::from) else {
+        return false;
+    };
+    if driver_seat > 0x0f {
+        return false;
     }
+    let Some(ped_ref) = peek::<u32>(seat_mgr + 0x44 + (driver_seat * 4) as u64) else {
+        return false;
+    };
+    // SAFETY: as above.
+    unsafe { ped_from_pool_ref(base, ped_ref) == Some(local_player) }
 }
 
 unsafe fn is_aircraft_vehicle(veh: u64) -> bool {
@@ -632,29 +686,29 @@ unsafe fn is_aircraft_vehicle(veh: u64) -> bool {
     if !ptr_ok(veh_untagged) {
         return false;
     }
-    // SAFETY: `veh_untagged` is a validated `CVehicle` (`+0x20` = `CVehicleModelInfo*`,
+    // `veh_untagged` is a validated `CVehicle` (`+0x20` = `CVehicleModelInfo*`,
     // `0x140193530` / `0x14213bce0`); `+0x99 & 7 == 5` verifies `MI_TYPE_VEHICLE` and
     // `+0x1dc` holds `eVehicleType` (`0x62` bitmask = 1 Plane, 5 Heli, 6 Blimp per `0x14031a9bb`).
-    unsafe {
-        let model_info = ((veh_untagged + 0x20) as *const u64).read_unaligned();
-        if !ptr_ok(model_info) {
-            return false;
-        }
-        if (((model_info + 0x99) as *const u8).read() & MODEL_TYPE_MASK) != MODEL_TYPE_VEHICLE {
-            return false;
-        }
-        let veh_type = ((model_info + VEH_MODEL_TYPE_OFF) as *const u32).read_unaligned();
-        veh_type <= 6 && ((VEH_TYPE_AIRCRAFT_MASK >> veh_type) & 1) != 0
+    let Some(model_info) = peek::<u64>(veh_untagged + 0x20).filter(|&m| ptr_ok(m)) else {
+        return false;
+    };
+    if peek::<u8>(model_info + 0x99).is_none_or(|t| t & MODEL_TYPE_MASK != MODEL_TYPE_VEHICLE) {
+        return false;
     }
+    peek::<u32>(model_info + VEH_MODEL_TYPE_OFF)
+        .is_some_and(|veh_type| veh_type <= 6 && ((VEH_TYPE_AIRCRAFT_MASK >> veh_type) & 1) != 0)
 }
 
 unsafe fn vehicle_seat_for_player(base: usize, local_player: u64) -> VehicleSeat {
     if !ptr_ok(local_player) {
         return VehicleSeat::None;
     }
-    // SAFETY: `local_player` is pointer-validated before reading `+0x9c` handle and ECS state.
+    let Some(ped_handle) = peek::<u32>(local_player + 0x9c) else {
+        return VehicleSeat::None;
+    };
+    // SAFETY: the caller's `base`; `local_player` is pointer-validated, and the ECS state
+    // behind it is read through the kernel.
     unsafe {
-        let ped_handle = ((local_player + 0x9c) as *const u32).read_unaligned();
         let Some(veh) = vehicle_ped_is_in(base, local_player, ped_handle) else {
             return VehicleSeat::None;
         };
@@ -701,13 +755,29 @@ pub fn vehicle_seat() -> VehicleSeat {
     seat
 }
 
-/// Installs the native mouse camera hook if `VICTORY_NATIVE_MOUSE != "0"`.
+/// Installs the native mouse camera hook if `VICTORY_NATIVE_MOUSE=1`.
 ///
 /// # Safety
 /// `base` is the mapped title image and no title thread runs yet.
 pub unsafe fn install(base: usize) {
-    if !gameinput::native_mouse_enabled() {
-        tracing::info!("native mouse aiming disabled (VICTORY_NATIVE_MOUSE=0)");
+    // SAFETY: the caller's promise.
+    unsafe { install_with(base, gameinput::native_mouse_enabled()) }
+}
+
+/// [`install`], `on` being the switch: off, nothing of the image is read or written.
+///
+/// # Safety
+/// As [`install`].
+unsafe fn install_with(base: usize, on: bool) {
+    if !on {
+        tracing::info!("native mouse aiming off (VICTORY_NATIVE_MOUSE=1 turns it on)");
+        return;
+    }
+    if let Some(rva) = unreadable_image(base) {
+        tracing::warn!(
+            at = format_args!("{:#x}", PREFERRED + rva),
+            "native mouse camera hook skipped: the image cannot be read there (another title/build?)"
+        );
         return;
     }
     let stub = match callhook::after_stub(look_returned) {
@@ -718,17 +788,19 @@ pub unsafe fn install(base: usize) {
         }
     };
     AFTER.store(stub, Ordering::Relaxed);
-    BASE.store(base, Ordering::Release);
     // SAFETY: caller's promise; `hook_entry` validates the exact 8-byte prologue.
     match unsafe { callhook::hook_entry(base + LOOK_PULL, &LOOK_PULL_PROLOGUE, look_entered) } {
-        Ok(()) => tracing::info!(
-            at = format_args!("{:#x}", PREFERRED + LOOK_PULL),
-            sens = gameinput::mouse_sensitivity(),
-            invert_y = gameinput::mouse_invert_y(),
-            "native mouse camera hook installed (auto-releases on Map/Menu/F1; Weapon Wheel uses mouse stick; F9 toggle; [/] sens)"
-        ),
+        Ok(()) => {
+            // No title thread runs yet: the hook is first entered after this.
+            BASE.store(base, Ordering::Release);
+            tracing::info!(
+                at = format_args!("{:#x}", PREFERRED + LOOK_PULL),
+                sens = gameinput::mouse_sensitivity(),
+                invert_y = gameinput::mouse_invert_y(),
+                "native mouse camera hook installed (auto-releases on Map/Menu/F1; Weapon Wheel uses mouse stick; F5 capture toggle; [/] sens)"
+            )
+        }
         Err(e) => {
-            BASE.store(0, Ordering::Release);
             tracing::warn!(
                 error = %e,
                 found = ?bytes(base, LOOK_PULL, LOOK_PULL_PROLOGUE.len()),
@@ -753,7 +825,7 @@ pub unsafe fn install(base: usize) {
                     site = format_args!("{:#x}", PREFERRED + AUTO_CENTER_CALL_SITE),
                     target = format_args!("{:#x}", PREFERRED + AUTO_CENTER_TARGET),
                     disabled = vehicle_auto_center_disabled(),
-                    "vehicle camera auto-center hook installed (F8 / F1 toggle)"
+                    "vehicle camera auto-center hook installed (F6 / F1 toggle)"
                 ),
                 Err(e) => tracing::warn!(
                     error = %e,
@@ -1050,5 +1122,45 @@ mod tests {
         let restored = toggle_vehicle_auto_center();
         assert_eq!(restored, initial);
         assert_eq!(vehicle_auto_center_disabled(), initial);
+    }
+
+    /// Off (`VICTORY_NATIVE_MOUSE` unset), nothing of the image is read or
+    /// written and the hook's readers see no title; on, an image that is not
+    /// the build (another prologue) or cannot be read is left as it is.
+    #[test]
+    fn install_leaves_the_title_alone_unless_on_and_matching() {
+        use windows_sys::Win32::System::Memory::{MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, VirtualAlloc, VirtualFree};
+        let size = GLOBAL_COMP_REGISTRY + 32 * GLOBAL_COMP_REG_STRIDE + 0x1000;
+        let mut arena = vec![0u8; size];
+        let base = arena.as_mut_ptr() as usize;
+        arena[LOOK_PULL..LOOK_PULL + LOOK_PULL_PROLOGUE.len()].copy_from_slice(&LOOK_PULL_PROLOGUE);
+        // SAFETY: off: returns before anything is read, so even an address with nothing there does.
+        unsafe {
+            install_with(base, false);
+            install_with(0x10, false);
+        }
+        assert_eq!(&arena[LOOK_PULL..LOOK_PULL + LOOK_PULL_PROLOGUE.len()], &LOOK_PULL_PROLOGUE);
+        assert_eq!(BASE.load(Ordering::Acquire), 0);
+        assert_eq!(engine_time_ms(), None);
+        assert_eq!(unreadable_image(base), None);
+
+        // On, another build: the prologue differs, nothing is written.
+        arena[LOOK_PULL] = 0xCC;
+        // SAFETY: our arena; no thread runs its "code".
+        unsafe { install_with(base, true) };
+        assert_eq!(arena[LOOK_PULL], 0xCC);
+        assert_eq!(&arena[LOOK_PULL + 1..LOOK_PULL + LOOK_PULL_PROLOGUE.len()], &LOOK_PULL_PROLOGUE[1..]);
+        assert_eq!(BASE.load(Ordering::Acquire), 0);
+
+        // On, an image that cannot be read there: refused before reading it.
+        // SAFETY: a reservation of ours, no pages committed.
+        let reserved = unsafe { VirtualAlloc(std::ptr::null(), size, MEM_RESERVE, PAGE_NOACCESS) } as usize;
+        assert_ne!(reserved, 0);
+        assert_eq!(unreadable_image(reserved), Some(LOOK_PULL));
+        // SAFETY: refused at the check, nothing of `reserved` is touched.
+        unsafe { install_with(reserved, true) };
+        assert_eq!(BASE.load(Ordering::Acquire), 0);
+        // SAFETY: ours, released once.
+        unsafe { VirtualFree(reserved as _, 0, MEM_RELEASE) };
     }
 }

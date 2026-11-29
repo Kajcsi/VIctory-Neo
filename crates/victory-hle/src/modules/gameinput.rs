@@ -88,8 +88,7 @@ const POLL: Duration = Duration::from_millis(8);
 /// Sticks: W/A/S/D left, I/J/K/L right; triggers Z and C. The letters are
 /// where a US keyboard has them ([`pad_key`]): the same keys under the
 /// fingers on every layout (Z/Q/S/D on AZERTY).
-/// Extra shooter bindings append Space (A), R (B), LShift/RShift (L3), LCtrl/RCtrl (R3).
-const FALLBACK_BUTTONS: [(u8, u32); 20] = [
+const FALLBACK_BUTTONS: [(u8, u32); 14] = [
     (0x1B, MENU), // Esc
     (0x09, VIEW), // Tab
     (0x0D, A),    // Enter
@@ -104,6 +103,12 @@ const FALLBACK_BUTTONS: [(u8, u32); 20] = [
     (b'E', RIGHT_SHOULDER),
     (b'F', LEFT_STICK),
     (b'H', RIGHT_STICK),
+];
+
+/// Upstream's shooter keys, beside [`FALLBACK_BUTTONS`] while native mouse
+/// aiming is on (`VICTORY_NATIVE_MOUSE=1`) and only then; each counts by
+/// the key it is, and a key `VICTORY_PAD_KEYS` names is what it says there.
+const NATIVE_BUTTONS: [(u8, u32); 6] = [
     (0x20, A),           // Space
     (b'R', B),           // Reload / Back
     (0xA0, LEFT_STICK),  // LShift
@@ -114,11 +119,10 @@ const FALLBACK_BUTTONS: [(u8, u32); 20] = [
 
 /// Where the stand-in pad's letters are on the keyboard: scan code (set 1)
 /// and the letter a US layout prints there.
-const LETTER_POSITIONS: [(u32, u8); 17] = [
+const LETTER_POSITIONS: [(u32, u8); 16] = [
     (0x10, b'Q'),
     (0x11, b'W'),
     (0x12, b'E'),
-    (0x13, b'R'),
     (0x15, b'Y'),
     (0x17, b'I'),
     (0x1E, b'A'),
@@ -351,28 +355,31 @@ fn pad_keys() -> &'static [(u8, PadKey)] {
     &KEYS
 }
 
-fn fallback_for_seat(keys: &[KeyState], seat: VehicleSeat) -> PadState {
+/// The stand-in pad; `native`: native mouse aiming is on
+/// ([`native_mouse_enabled`]), which adds [`NATIVE_BUTTONS`].
+fn fallback_for_seat(keys: &[KeyState], seat: VehicleSeat, native: bool) -> PadState {
     // The legacy sampler recenters the cursor; raw-input aiming owns it in native mode.
     #[cfg(windows)]
-    if !native_mouse_enabled() && let Some(state) = mnk::sample() {
+    if !native && let Some(state) = mnk::sample() {
         return state;
     }
-    fallback_seated(keys, pad_keys(), seat)
+    fallback_seated(keys, pad_keys(), seat, native)
 }
 
-/// [`fallback_seated`] on foot.
+/// [`fallback_seated`] on foot, native mouse aiming off.
 #[cfg(test)]
 fn fallback_with(keys: &[KeyState], given: &[(u8, PadKey)]) -> PadState {
-    fallback_seated(keys, given, VehicleSeat::None)
+    fallback_seated(keys, given, VehicleSeat::None, false)
 }
 
 /// The stand-in pad for the keys held, `given` being the start's own keys
-/// ([`parse_pad_keys`]), in the vehicle seat `seat`. On foot, as a passenger
-/// and as a pilot the keys are as given; in the driver's seat W and S are
-/// the throttle and the brake (right and left trigger) and the left Shift
-/// and Ctrl keys the left stick up and down, with no button of their own
-/// (the tables' or given).
-fn fallback_seated(keys: &[KeyState], given: &[(u8, PadKey)], seat: VehicleSeat) -> PadState {
+/// ([`parse_pad_keys`]), in the vehicle seat `seat`, with upstream's
+/// [`NATIVE_BUTTONS`] where `native`. On foot, as a passenger and as a
+/// pilot the keys are as given; in the driver's seat W and S are the
+/// throttle and the brake (right and left trigger) and the left Shift and
+/// Ctrl keys the left stick up and down, with no button of their own (the
+/// tables' or given).
+fn fallback_seated(keys: &[KeyState], given: &[(u8, PadKey)], seat: VehicleSeat, native: bool) -> PadState {
     // What the tables name: a letter counts by where it is ([`pad_key`]), and
     // a letter in none of the pad's places presses nothing.
     let placed = |vk: u8| keys.iter().any(|k| pad_key(k) == vk);
@@ -385,9 +392,10 @@ fn fallback_seated(keys: &[KeyState], given: &[(u8, PadKey)], seat: VehicleSeat)
             place => place == vk,
         })
     };
+    let given_key = |vk: u8| given.iter().any(|(k, _)| *k == vk);
     // A key the start gave a button is no longer what the tables say.
     let on = |vk: u8| -> f32 {
-        if placed(vk) && !given.iter().any(|(k, _)| *k == vk) {
+        if placed(vk) && !given_key(vk) {
             1.0
         } else {
             0.0
@@ -400,6 +408,7 @@ fn fallback_seated(keys: &[KeyState], given: &[(u8, PadKey)], seat: VehicleSeat)
     let buttons = FALLBACK_BUTTONS
         .iter()
         .filter(|&&(vk, _)| !seat_key(vk) && on(vk) != 0.0)
+        .chain(NATIVE_BUTTONS.iter().filter(|&&(vk, _)| native && !seat_key(vk) && !given_key(vk) && held(vk)))
         .fold(0, |all, (_, bit)| all | bit);
     let (left_trigger, right_trigger, left_y) = if driving {
         (
@@ -431,7 +440,7 @@ fn fallback_seated(keys: &[KeyState], given: &[(u8, PadKey)], seat: VehicleSeat)
 
 #[cfg(test)]
 fn fallback(keys: &[KeyState]) -> PadState {
-    fallback_for_seat(keys, VehicleSeat::None)
+    fallback_for_seat(keys, VehicleSeat::None, false)
 }
 
 fn apply_trigger_overrides(mut pad: PadState, lt: Option<f32>, rt: Option<f32>) -> PadState {
@@ -444,6 +453,8 @@ fn apply_trigger_overrides(mut pad: PadState, lt: Option<f32>, rt: Option<f32>) 
     pad
 }
 
+/// The triggers the poll will give, before the radial wheel's overrides;
+/// asked only while native mouse aiming is on (the host's overlay).
 fn effective_base_triggers(
     one_pad: bool,
     pads: &[Option<PadState>; PADS],
@@ -455,11 +466,11 @@ fn effective_base_triggers(
     let base = if one_pad {
         pads.iter()
             .flatten()
-            .fold(fallback_for_seat(keys, seat), |a, b| merged(a, *b))
+            .fold(fallback_for_seat(keys, seat, true), |a, b| merged(a, *b))
     } else if let Some(first_pad) = pads.iter().flatten().next().copied() {
         first_pad
     } else {
-        fallback_for_seat(keys, seat)
+        fallback_for_seat(keys, seat, true)
     };
     (
         base.left_trigger.max(overlay_lt),
@@ -860,6 +871,10 @@ pub struct Hub {
     source: Mutex<Box<dyn Source>>,
     /// The title sees one pad ([`one_pad`]).
     one_pad: bool,
+    /// Native mouse aiming is on ([`native_mouse_enabled`]): upstream's
+    /// shooter keys on the stand-in pad, and no mouse look ([`Look`]) on its
+    /// stick, which the camera hook turns instead.
+    native: bool,
     state: Mutex<State>,
     /// A device callback returned.
     returned: Condvar,
@@ -883,7 +898,7 @@ fn now() -> u64 {
 }
 
 impl Hub {
-    fn new(source: Box<dyn Source>, one_pad: bool) -> &'static Hub {
+    fn new(source: Box<dyn Source>, one_pad: bool, native: bool) -> &'static Hub {
         let hub = Box::into_raw(Box::new(Hub {
             object: Object {
                 vtable: &INPUT,
@@ -892,6 +907,7 @@ impl Hub {
             devices: std::array::from_fn(Device::new),
             source: Mutex::new(source),
             one_pad,
+            native,
             state: Mutex::new(State {
                 slots: Default::default(),
                 callbacks: Vec::new(),
@@ -913,7 +929,7 @@ impl Hub {
 
     /// A hub over the host's input, polled from now on.
     fn start(source: Box<dyn Source>) -> &'static Hub {
-        let hub = Hub::new(source, one_pad());
+        let hub = Hub::new(source, one_pad(), native_mouse_enabled());
         hub.poll();
         std::thread::spawn(move || {
             loop {
@@ -940,7 +956,7 @@ impl Hub {
         };
         let events = self
             .state()
-            .poll(&self.devices, self.one_pad, pads, keys, mouse, overlay);
+            .poll(&self.devices, self.one_pad, self.native, pads, keys, mouse, overlay);
         self.deliver(events);
     }
 
@@ -984,6 +1000,7 @@ impl State {
         &mut self,
         devices: &[Device; DEVICES],
         one_pad: bool,
+        native: bool,
         pads: [Option<PadState>; PADS],
         keys: Vec<KeyState>,
         mouse: Option<MouseState>,
@@ -991,9 +1008,14 @@ impl State {
     ) -> Vec<Event> {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
-        let looked = look().map_or_else(PadState::default, |l| self.look.pad(&l, mouse.as_ref(), now));
+        // With native mouse aiming the camera hook turns the camera: the
+        // mouse on the stick as well would turn it twice.
+        let looked = match look() {
+            Some(l) if !native => self.look.pad(&l, mouse.as_ref(), now),
+            _ => PadState::default(),
+        };
         self.update(devices, MOUSE, mouse.map(Value::Mouse), now, &mut events);
-        let base_fallback = fallback_for_seat(&keys, overlay.seat);
+        let base_fallback = fallback_for_seat(&keys, overlay.seat, native);
         if one_pad {
             let pad = pads
                 .into_iter()
@@ -1670,8 +1692,16 @@ const WHEEL_MIN_DEFLECTION: f32 = 0.90;
 const WHEEL_MIN_PHASE_US: u64 = 45_000;
 const WHEEL_STALL_CAP_US: u64 = 500_000;
 
+/// Native mouse aiming is asked for: `VICTORY_NATIVE_MOUSE=1`, and nothing
+/// else (unset, the camera hook is not put in, the title's code is left as
+/// it is, and the mouse is what it was: Neo's [`Look`] on the stick and
+/// `VICTORY_MOUSE_CAPTURE`).
+fn native_switch(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| v == "1")
+}
+
 static NATIVE_MOUSE_ON: LazyLock<bool> =
-    LazyLock::new(|| std::env::var_os("VICTORY_NATIVE_MOUSE").is_none_or(|v| v != "0"));
+    LazyLock::new(|| native_switch(std::env::var_os("VICTORY_NATIVE_MOUSE").as_deref()));
 static MOUSE_INVERT_Y: LazyLock<bool> =
     LazyLock::new(|| std::env::var_os("VICTORY_MOUSE_INVERT_Y").is_some_and(|v| v == "1"));
 static WHEEL_SCROLL_INVERT: LazyLock<bool> =
@@ -2247,7 +2277,7 @@ pub fn toggle_user_mouse_capture(hwnd: windows_sys::Win32::Foundation::HWND) {
     USER_WANT_CAPTURE.store(next, Ordering::SeqCst);
     let in_menu = crate::mousehook::is_menu_or_paused();
     apply_effective_capture(hwnd, should_capture_mouse(true, next, true, in_menu), false);
-    tracing::info!(user_enabled = next, in_menu, "native mouse F9 toggle");
+    tracing::info!(user_enabled = next, in_menu, "native mouse capture toggled (F5)");
 }
 
 #[cfg(windows)]
@@ -2494,6 +2524,11 @@ mod host {
             Some(super::apply_mouse_sample(&mut self.mouse, delta, buttons, menu_open))
         }
         fn overlay(&mut self, pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> PadOverlay {
+            // Off (`VICTORY_NATIVE_MOUSE` unset): nothing over the pads, and
+            // nothing of the title read.
+            if !super::native_mouse_enabled() {
+                return PadOverlay::default();
+            }
             let f1_open = victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
             let prev_f1_open = super::WAS_MENU_OPEN.swap(f1_open, Ordering::Relaxed);
             if f1_open || prev_f1_open {
@@ -2896,8 +2931,17 @@ mod tests {
     }
 
     fn fake_with(one_pad: bool) -> (&'static Hub, Arc<Mutex<FakeHost>>) {
+        fake_hub(one_pad, false)
+    }
+
+    /// A hub as with `VICTORY_NATIVE_MOUSE=1`.
+    fn fake_native(one_pad: bool) -> (&'static Hub, Arc<Mutex<FakeHost>>) {
+        fake_hub(one_pad, true)
+    }
+
+    fn fake_hub(one_pad: bool, native: bool) -> (&'static Hub, Arc<Mutex<FakeHost>>) {
         let host = Arc::new(Mutex::new(FakeHost::default()));
-        let hub = Hub::new(Box::new(Fake(Arc::clone(&host))), one_pad);
+        let hub = Hub::new(Box::new(Fake(Arc::clone(&host))), one_pad, native);
         hub.poll();
         (hub, host)
     }
@@ -3502,7 +3546,7 @@ mod tests {
 
     #[test]
     fn shooter_keys_and_overlay_merge_into_pads() {
-        let (hub, host) = fake_with(true);
+        let (hub, host) = fake_native(true);
         host.lock().unwrap().keys = vec![key(0x20), key(b'R'), key(0xA0), key(0xA2)];
         host.lock().unwrap().overlay = PadState {
             buttons: RIGHT_STICK,
@@ -3738,27 +3782,27 @@ mod tests {
     fn driver_vs_passenger_seat_remaps_throttle_pitch_and_mouse_buttons() {
         let keys = vec![key(b'W'), key(b'F'), key(0x20), key(0xA0), key(0xA2)];
         // On foot / passenger: W drives left_y, LShift/LCtrl press L3/R3.
-        let on_foot = fallback_for_seat(&keys, VehicleSeat::None);
+        let on_foot = fallback_for_seat(&keys, VehicleSeat::None, true);
         assert_eq!(on_foot.left_y, 1.0);
         assert_eq!(on_foot.right_trigger, 0.0);
         assert_eq!(on_foot.buttons, A | LEFT_STICK | RIGHT_STICK);
 
-        let passenger = fallback_for_seat(&keys, VehicleSeat::Passenger);
+        let passenger = fallback_for_seat(&keys, VehicleSeat::Passenger, true);
         assert_eq!(passenger, on_foot);
 
         // Driver: W/S -> RT/LT, disconnected from left_y; LShift/LCtrl -> left_y (+1/-1) with L3/R3 suppressed; F -> L3 horn kept.
-        let driver = fallback_for_seat(&[key(b'W'), key(b'F'), key(0x20)], VehicleSeat::Driver);
+        let driver = fallback_for_seat(&[key(b'W'), key(b'F'), key(0x20)], VehicleSeat::Driver, true);
         assert_eq!(driver.right_trigger, 1.0);
         assert_eq!(driver.left_trigger, 0.0);
         assert_eq!(driver.left_y, 0.0);
         assert_eq!(driver.buttons, A | LEFT_STICK);
 
-        let driver_brake = fallback_for_seat(&[key(b'S'), key(0xA2)], VehicleSeat::Driver);
+        let driver_brake = fallback_for_seat(&[key(b'S'), key(0xA2)], VehicleSeat::Driver, true);
         assert_eq!(driver_brake.left_trigger, 1.0);
         assert_eq!(driver_brake.left_y, -1.0);
         assert_eq!(driver_brake.buttons, 0); // LCtrl -> R3 suppressed
 
-        let driver_pitch = fallback_for_seat(&[key(0xA0), key(0xA1), key(0xA3)], VehicleSeat::Driver);
+        let driver_pitch = fallback_for_seat(&[key(0xA0), key(0xA1), key(0xA3)], VehicleSeat::Driver, true);
         assert_eq!(driver_pitch.left_y, 1.0);
         assert_eq!(driver_pitch.buttons, 0); // LShift/RShift -> L3 & RCtrl -> R3 suppressed
 
@@ -3787,11 +3831,12 @@ mod tests {
         );
 
         // AircraftPilot keeps stock VIctory flight mapping: W/S -> left_y pitch, Z/C -> LT/RT, Shift/Ctrl -> L3/R3.
-        let pilot = fallback_for_seat(&keys, VehicleSeat::AircraftPilot);
+        let pilot = fallback_for_seat(&keys, VehicleSeat::AircraftPilot, true);
         assert_eq!(pilot, on_foot);
         let pilot_pitch_down = fallback_for_seat(
             &[key(b'S'), key(b'Z'), key(b'C')],
             VehicleSeat::AircraftPilot,
+            true,
         );
         assert_eq!(pilot_pitch_down.left_y, -1.0);
         assert_eq!(pilot_pitch_down.left_trigger, 1.0);
@@ -3839,5 +3884,47 @@ mod tests {
             effective_base_triggers(false, &no_pads, &keys, VehicleSeat::Driver, 0.0, 0.0),
             (0.0, 1.0)
         );
+    }
+
+    /// `VICTORY_NATIVE_MOUSE`: on with `1` alone.
+    #[test]
+    fn native_mouse_aiming_is_off_unless_asked() {
+        use std::ffi::OsStr;
+        assert!(!native_switch(None));
+        for off in ["", "0", "true", "on", " 1"] {
+            assert!(!native_switch(Some(OsStr::new(off))), "{off:?}");
+        }
+        assert!(native_switch(Some(OsStr::new("1"))));
+        assert_eq!(native_mouse_enabled(), native_switch(std::env::var_os("VICTORY_NATIVE_MOUSE").as_deref()));
+    }
+
+    /// The switch unset: Neo's mouse look turns the stand-in pad's right
+    /// stick and the keys are Neo's tables; on: the stick is left to the
+    /// camera hook (no second turn) and upstream's shooter keys are there.
+    #[test]
+    fn unset_native_mouse_keeps_neos_mouse_look_and_keys() {
+        assert!(look().is_some(), "these tests run without VICTORY_MOUSE_LOOK=0");
+        let stick = |hub: &'static Hub, host: &Arc<Mutex<FakeHost>>| {
+            host.lock().unwrap().mouse = Some(mouse_at(0, 0));
+            hub.poll();
+            {
+                let mut h = host.lock().unwrap();
+                h.mouse = Some(mouse_at(40, 0));
+                h.keys = vec![key(0x20)];
+            }
+            hub.poll();
+            let r = current(hub, GAMEPAD_KIND, FALLBACK).unwrap();
+            let p = pad(r);
+            release(r);
+            p
+        };
+        let (hub, host) = fake_with(true);
+        let neo = stick(hub, &host);
+        assert!(neo.right_x > 0.2, "{neo:?}");
+        assert_eq!(neo.buttons, 0, "Space is no button of Neo's tables");
+        let (hub, host) = fake_native(true);
+        let native = stick(hub, &host);
+        assert_eq!((native.right_x, native.right_y), (0.0, 0.0), "{native:?}");
+        assert_eq!(native.buttons, A);
     }
 }
