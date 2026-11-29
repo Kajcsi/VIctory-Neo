@@ -233,6 +233,17 @@ pub(crate) struct Play {
     /// Frames a second at most (30: the title's own rate; 1000: no cap).
     #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..=1000))]
     fps: u32,
+    /// Keyboard and mouse: the mouse aims the camera directly, with no stick in
+    /// between (native mouse aiming, `VICTORY_NATIVE_MOUSE=1`; title build
+    /// 1.0.2.1). `[` and `]` change its sensitivity, F5 lets the mouse go.
+    #[arg(long)]
+    native_mouse: bool,
+    /// Keyboard and mouse: a key layout in place of a controller
+    /// (`VICTORY_PAD_KEYS`). `pc`: W A S D, Left Shift, Space, F, R, Tab, Q/E;
+    /// single keys may follow it (`pc,G=Y`). The game's prompts then show
+    /// these keys.
+    #[arg(long, value_name = "LAYOUT")]
+    keys: Option<String>,
     /// Add or override a switch, as often as needed: `--set VICTORY_X=1`.
     #[arg(long = "set", value_name = "NAME=VALUE")]
     more: Vec<String>,
@@ -446,6 +457,14 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
         } else {
             s.insert(k.clone(), v.clone());
         }
+    }
+    // Keyboard and mouse, as options of their own (launchers read `play --help`); a `--set`
+    // of the same switch still wins.
+    if o.native_mouse {
+        s.insert("VICTORY_NATIVE_MOUSE".to_owned(), "1".to_owned());
+    }
+    if let Some(keys) = o.keys.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        s.insert("VICTORY_PAD_KEYS".to_owned(), keys.to_owned());
     }
     for (k, v) in o.more.iter().filter_map(|m| m.split_once('=')) {
         s.insert(k.trim().to_owned(), v.trim().to_owned());
@@ -1055,6 +1074,12 @@ fn restart_args(o: &Play, exe: &Path) -> String {
         args.push("--framegen-ready".to_owned());
     }
     args.extend(["--fg-type".to_owned(), quoted(&o.fg_type), "--fps".to_owned(), o.fps.to_string()]);
+    if o.native_mouse {
+        args.push("--native-mouse".to_owned());
+    }
+    if let Some(keys) = &o.keys {
+        args.extend(["--keys".to_owned(), quoted(keys)]);
+    }
     for more in &o.more {
         args.extend(["--set".to_owned(), quoted(more)]);
     }
@@ -1087,6 +1112,8 @@ mod tests {
             no_framegen_ready: false,
             fg_type: "auto".to_owned(),
             fps: 1000,
+            native_mouse: false,
+            keys: None,
             more: Vec::new(),
             preload: false,
         }
@@ -1272,6 +1299,24 @@ VICTORY_MENU_S_RES=360
         let (s, series_s) = settings(&options(), &parse_menu("VICTORY_MENU_S_RES=540\r\n"), Some(Path::new("x")));
         assert!(!series_s);
         assert_eq!((get(&s, "VICTORY_DLSS_MODE").as_deref(), get(&s, "VICTORY_FSR_PATH")), (Some("quality"), None));
+    }
+
+    #[test]
+    fn keyboard_and_mouse_options_set_their_switches_and_set_still_wins() {
+        let mut o = options();
+        let (plain, _) = settings(&o, &[], None);
+        assert_eq!(plain.get("VICTORY_NATIVE_MOUSE"), None);
+        assert_eq!(plain.get("VICTORY_PAD_KEYS"), None);
+        o.native_mouse = true;
+        o.keys = Some("pc,G=Y".to_owned());
+        let (s, _) = settings(&o, &[], None);
+        assert_eq!(s.get("VICTORY_NATIVE_MOUSE").map(String::as_str), Some("1"));
+        assert_eq!(s.get("VICTORY_PAD_KEYS").map(String::as_str), Some("pc,G=Y"));
+        let line = restart_args(&o, Path::new("x.exe"));
+        assert!(line.contains("--native-mouse") && line.contains("--keys"), "{line}");
+        o.more = vec!["VICTORY_NATIVE_MOUSE=0".to_owned()];
+        let (s, _) = settings(&o, &[], None);
+        assert_eq!(s.get("VICTORY_NATIVE_MOUSE").map(String::as_str), Some("0"));
     }
 
     #[test]

@@ -148,14 +148,14 @@ NVIDIA's and AMD's, under their licences, fetched from their own GitHub by
 
 ### Keyboard and mouse
 
-For play with keyboard and mouse, add two switches to the line you start
+For play with keyboard and mouse, add two options to the line you start
 with:
 
 ```powershell
-targeteleaseictory.exe play "D:\MyDump\game_scarlett_master.exe" --res 1440 --dlss performance --framegen 2 --fg-type fsr --set VICTORY_NATIVE_MOUSE=1 --set VICTORY_PAD_KEYS=pc
+targeteleaseictory.exe play "D:\MyDump\game_scarlett_master.exe" --res 1440 --dlss performance --framegen 2 --fg-type fsr --native-mouse --keys pc
 ```
 
-**`VICTORY_NATIVE_MOUSE=1`: the mouse aims the camera directly.** The
+**`--native-mouse` (`VICTORY_NATIVE_MOUSE=1`): the mouse aims the camera directly.** The
 title takes its camera from a controller's right stick alone; this puts the
 mouse's raw counts into the camera instead, so there is no cap on how fast
 you turn, no dead zone and none of Windows' pointer acceleration, and the
@@ -177,7 +177,7 @@ the Xbox buttons as before, with nothing of the title changed;
 `VICTORY_PROMPTS=gamepad` keeps them in any case, `VICTORY_PROMPTS=keys`
 forces the keys. Prompts that animate (hold to do) keep their own pictures.
 
-**`VICTORY_PAD_KEYS=pc`** gives the keyboard this layout (the names are
+**`--keys pc` (`VICTORY_PAD_KEYS=pc`)** gives the keyboard this layout (the names are
 the Xbox buttons; what each does is the game's choice):
 
 | Key | Button | Key | Button |
@@ -190,7 +190,7 @@ the Xbox buttons; what each does is the game's choice):
 | Enter | A | Backspace | B |
 | Esc | Menu | arrows | D-pad |
 
-`VICTORY_PAD_KEYS=pc,G=Y,Space=A` changes single keys.
+`--keys pc,G=Y,Space=A` changes single keys.
 
 Without native aiming the mouse can still be the right stick
 (`--set VICTORY_MOUSE_CAPTURE=1`, or F1, MOUSE CAPTURE): it turns the camera
