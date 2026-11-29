@@ -974,6 +974,7 @@ mod tests {
                 container: Vec::new(),
                 #[cfg(windows)]
                 ambient: None,
+                mirror: None,
                 #[cfg(windows)]
                 translated: OnceLock::new(),
                 #[cfg(windows)]
@@ -1196,6 +1197,7 @@ mod tests {
                 hash: "1122334455667788".to_owned(),
                 container: name.to_vec(),
                 ambient: None,
+                mirror: None,
                 translated: OnceLock::from(None),
                 masked: false,
                 masked_twin: OnceLock::new(),
