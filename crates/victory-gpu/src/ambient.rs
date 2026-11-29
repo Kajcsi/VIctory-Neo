@@ -413,7 +413,8 @@ void place(uint3 at : SV_DispatchThreadID) {
 
 #ifdef GATHER
 [RootSignature(RS)]
-[numthreads(8, 2, 1)]
+// The 160 by 90 probe grid divides exactly into 64-thread groups.
+[numthreads(32, 2, 1)]
 void gather(uint3 at : SV_DispatchThreadID) {
     float2 size = float2(width, height);
     float3 p = seen(int2((float2(at.xy) + 0.5) * size / float2(PX, PY)), size);
@@ -1222,7 +1223,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
             Role::Resolve => {
                 if constant == 0.0 {
                     run(&pass.place, 8, 9, 1);
-                    run(&pass.gather, 20, 45, 1);
+                    run(&pass.gather, 5, 45, 1);
                     GATHERED.store(true, Ordering::Relaxed);
                 }
                 run(&pass.raise, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
@@ -1237,7 +1238,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                 // The points afresh, from this frame's depth: the diffuse
                 // stand-in makes them later in the frame.
                 run(&pass.place, 8, 9, 1);
-                run(&pass.gather, 20, 45, 1);
+                run(&pass.gather, 5, 45, 1);
                 GATHERED.store(true, Ordering::Relaxed);
                 run(&pass.reflect, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
             }
