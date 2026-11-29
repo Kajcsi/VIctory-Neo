@@ -252,6 +252,31 @@ others have not been sent yet:
       profile, the first house with its mirror, the deck. No error, nothing
       untranslated, no green, the wall's photo in every grab.
 
+17. **Two more pull requests, and options for launchers** (29 November).
+    - [19](https://github.com/KyleS98/VIctory-Neo/pull/19) (rgroenewoudt): a
+      buffer's size is asked through a heap handle of its own, so that AMD's
+      shader compiler no longer crashes building a pipeline on an RX 9070
+      (the game stopped two seconds after its start there). Checked here on
+      an RTX 3090 Ti for what it costs the other cards: every program of the
+      title translates and validates as before, the shader tests pass, and
+      after a full preload the cell (35.6 and 36.1 frames a second against
+      36.0 and 35.4), the first house and the deck are unchanged. The fix
+      itself is its author's to confirm: no Radeon here.
+    - [18](https://github.com/KyleS98/VIctory-Neo/pull/18) (zevorn): the
+      ambient probe gather runs in groups of 64 threads. Its author measured
+      0.55 to 0.29 ms for the pass on an RTX 3060 Ti with bit-identical
+      output; here the frame rate and the picture are the same within what
+      two runs differ by.
+    - `victory play --native-mouse --keys pc`: the two keyboard and mouse
+      switches as options of their own. Launchers that work across forks
+      read `play --help` to know what a build takes
+      ([DismalWraps/VIctory-Launcher](https://github.com/DismalWraps/VIctory-Launcher)
+      does), so they can now offer both.
+    - Not merged: [16](https://github.com/KyleS98/VIctory-Neo/pull/16), a cap
+      on empty texture blocks under budget pressure. Held to a 7,062 MB
+      budget the card ends at 7,264 MB with it and 7,268 without: the
+      memory there is in blocks that are partly used, not in empty ones.
+
 **What else was measured** for speed on 28 November, method by method, with
 frame times: [docs/speed-methods.md](speed-methods.md). In short: on
 this PC the frame is no longer the card's (half the pixels to draw changes
