@@ -10845,6 +10845,21 @@ impl Meter {
                         if weighed < effective { "room" } else { "no room, new textures wait" }
                     );
                 }
+                // What the sweep let go to keep that room (`crate::resource::let_go_idle`).
+                {
+                    let [gone, gone_bytes] = [2, 3].map(|i| crate::resource::KINDS[i].load(Ordering::Relaxed));
+                    let [for_pc, for_pc_bytes] = crate::resource::host_pressure_reclaimed();
+                    tracing::info!(
+                        "idle host copies of textures let go since the start: {gone} ({} MB), {for_pc} of them ({} MB) for the \
+                         PC's memory, their title memory no longer mapped; the PC's rule is {}",
+                        gone_bytes >> 20,
+                        for_pc_bytes >> 20,
+                        match crate::residency::host_texture_idle_ms() {
+                            Some(ms) => format!("on ({ms} ms idle; the card's rule is asked as well unless VICTORY_SWEEP_BOTH=0)"),
+                            None => "off (room enough, or VICTORY_HOST_TEXTURE_SWEEP=0)".to_owned(),
+                        }
+                    );
+                }
                 let first_full = crate::draw::HEAP_TEXTURES_FIRST_FULL.swap(0, Ordering::Relaxed);
                 let [allow, explicit, no_memory, allowance_off, filled, whole] =
                     crate::resource::first_upload_reasons();

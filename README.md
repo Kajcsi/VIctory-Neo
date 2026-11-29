@@ -345,6 +345,23 @@ others have not been sent yet:
     is not carried: together with Neo's own placement of threads it stalled
     the game here (28.6 frames a second with frames of seconds).
 
+12. **A full card frees textures again while the PC is short of memory**
+    (28 November, late;
+    [issue 7](https://github.com/KyleS98/VIctory-Neo/issues/7), reported on
+    an RX 6900 XT with 16 GB beside 32 GB of RAM). Idle textures leave the
+    card by two rules: the card's own, as it nears its limit, and one for
+    the PC's memory, which takes only textures whose title memory is no
+    longer mapped. Since pull request 394 was carried, the PC's rule was the
+    only one asked while the PC's memory was tight (under 8 GB of commit
+    left, or under a quarter of RAM): a card at its limit let nothing else
+    go, new textures waited ("no room, new textures wait" for 12 of that
+    session's 21 minutes), and walls stayed black. Both rules are asked now
+    (`VICTORY_SWEEP_BOTH=0`: as it was). Imitated here with the card's
+    budget held to 11 GB (`VICTORY_VRAM_BUDGET_MB`) and the PC's room to
+    3.7 GB (`VICTORY_HOST_ROOM_MB`, new, a test): no room in 22 of 53
+    samples and 9,500 textures waiting before; room in all 53 and 700
+    waiting after, with the cell's wall textures back.
+
 **What else was measured** for speed on 28 November, method by method, with
 frame times: [docs/speed-methods.md](docs/speed-methods.md). In short: on
 this PC the frame is no longer the card's (half the pixels to draw changes
