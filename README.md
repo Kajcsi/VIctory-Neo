@@ -41,7 +41,7 @@ change in the game, and keeps what holds.
 | **Speed** | On an RTX 3090 Ti with a Ryzen 9 9950X3D: **33 to 34** frames a second rendered and **66 to 68** shown at 2560x1440; **38 to 39** at 1920x1080 on the Series S profile. [The table](#frame-rates) has the scenes. |
 | **Picture** | Characters, hair, clothes, textures, sky, sun and shadows are drawn. Mirrors reflect. On an NVIDIA card no shader of the title is left untranslated. |
 | **Light** | The title's own ray tracing does not run fast enough yet. An estimate stands in for bounce light and reflections: rooms are lit, reflections are blurry. |
-| **Upscaling and frames** | DLSS upscaling on every RTX card (20, 30, 40, 50). Frame generation on any of them and on Radeon: AMD FSR 3, built in; it is what the pictures and numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. [Quick start](#quick-start) has the commands. |
+| **Upscaling and frames** | DLSS upscaling and frame generation on every RTX card (20, 30, 40, 50). The frames in between are made by AMD FSR 3, built in: it is what the pictures and numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. Not on Radeon or Arc yet: here FSR 3 frame generation runs only together with DLSS. [Quick start](#quick-start) has the commands. |
 | **Input** | A controller, or keyboard and mouse. |
 | **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention), 32 GB of RAM, a card with 16 GB to be comfortable, an SSD. |
 | **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, title cards under frame generation, dark screens, 8 GB cards, memory. |
@@ -80,9 +80,9 @@ target\release\victory.exe get-fsr
 target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --res 1440 --dlss performance --framegen 2 --fg-type fsr
 ```
 
-**Frame generation on any card: RTX 20 and 30, Radeon** (AMD FSR 3 makes
-the frames in between, DLSS does the upscaling on an RTX card; 72 shown here
-on the Series S profile). No mod is needed for it:
+**Frame generation on every RTX card, 20 and 30 included** (AMD FSR 3 makes
+the frames in between, DLSS does the upscaling; 72 shown here on the
+Series S profile). No mod is needed for it:
 
 ```powershell
 target\release\victory.exe get-dlss     # once: NVIDIA's DLSS files, from NVIDIA's GitHub
@@ -90,10 +90,10 @@ target\release\victory.exe get-fsr      # once: AMD's FSR 3 files, from AMD's Gi
 target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --dlss quality --framegen 2 --fg-type fsr
 ```
 
-Without DLSS (a Radeon, or `get-dlss` not run) leave `--dlss quality` out;
-frame generation on a Radeon RX 6600 is reported running
-([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)), not measured
-here.
+It runs only together with DLSS. Without DLSS (`--dlss off`, a Radeon, an
+Arc) `--framegen` is taken and does nothing yet: a run here with
+`--framegen 2 --fg-type fsr` and no DLSS showed its 38.9 rendered frames and
+no others.
 
 On an RTX 40 or 50, `--framegen 2` (or more, on an RTX 50) uses NVIDIA's own
 DLSS frame generation instead; that was not measured here. NVIDIA's library
@@ -155,10 +155,10 @@ Other ways to run it:
 | `victory.exe play <exe> --series-s --set VICTORY_X=1` | add or override a switch |
 | `scripts\play-foxhound.ps1 -Exe <exe> -SeriesS` | the same from PowerShell, with a log file |
 
-**DLSS** (every RTX card), **AMD FSR 3 frame generation** (every RTX card
-and Radeon) and **DLSS frame generation** (RTX 40 and 50 by NVIDIA's rule;
-RTX 20 and 30 with the mod above) come with the tree this is built on. Their
-files are
+**DLSS** (every RTX card), **AMD FSR 3 frame generation** (every RTX card:
+it runs only together with DLSS) and **DLSS frame generation** (RTX 40 and
+50 by NVIDIA's rule; RTX 20 and 30 with the mod above) come with the tree
+this is built on. Their files are
 NVIDIA's and AMD's, under their licences, fetched from their own GitHub by
 `victory.exe get-dlss` and `get-fsr` and never part of this repository;
 [docs/dlss.md](docs/dlss.md) has the details.
