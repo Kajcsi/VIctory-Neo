@@ -2287,6 +2287,19 @@ pub(crate) fn card_accounting(room: bool, due: [u64; 5], never: Vec<(u64, u64)>,
     }
 }
 
+/// The passes of [`let_go_idle`], each (for the PC's memory, idle
+/// milliseconds, bytes to let go at most): the PC's, of copies whose title
+/// memory is no longer mapped, while its memory is tight (`host_idle`), and
+/// then the card's own (`card`: its idle time and its bytes). `both` off:
+/// the PC's alone while there is one, as it was.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn sweep_passes(host_idle: Option<u64>, card: (u64, u64), both: bool) -> [Option<(bool, u64, u64)>; 2] {
+    [
+        host_idle.map(|ms| (true, ms, u64::MAX)),
+        (both || host_idle.is_none()).then_some((false, card.0, card.1)),
+    ]
+}
+
 /// Lets go of the host copies of textures the title fills that nothing
 /// names any more: placed textures were never released (one host texture
 /// per address and description ever viewed: 18,639 of them, 2.5 GB, after
@@ -2334,124 +2347,140 @@ pub(crate) fn let_go_idle() {
     let keep = *KEEP
         .get_or_init(|| !matches!(std::env::var("VICTORY_TEXTURE_KEEP").as_deref(), Ok("0") | Ok("1")));
     // The card's rule keeps idle copies for ten minutes while the card has
-    // room. When the PC's own commit is the limit, only copies for title
-    // memory that is no longer mapped are taken, after 5 s (1 s under
-    // 8 GiB): a mapped, hot texture keeps the full cache.
-    let host_idle = crate::residency::host_texture_idle_ms();
-    let (idle_ms, most) = match host_idle {
-        Some(ms) => (ms, u64::MAX),
-        None => match memory {
-            Some([budget, used, ..]) if keep => {
-                let used = used.saturating_sub(crate::pool::texture_room())
-                    + crate::shadow::card_room_kept()
-                    + targets_room_kept();
-                crate::host::vram_keep_below(budget, used, room_line(budget))
-            }
-            _ => (crate::host::vram_idle_ms(memory), u64::MAX),
-        },
+    // room, and lets the longest idle go as the card nears its line.
+    let card = match memory {
+        Some([budget, used, ..]) if keep => {
+            let used = used.saturating_sub(crate::pool::texture_room())
+                + crate::shadow::card_room_kept()
+                + targets_room_kept();
+            crate::host::vram_keep_below(budget, used, room_line(budget))
+        }
+        _ => (crate::host::vram_idle_ms(memory), u64::MAX),
     };
+    // When the PC's own commit is the limit, copies for title memory that
+    // is no longer mapped are taken too, after 5 s (1 s under 8 GiB): a
+    // pass of its own, before the card's. A mapped, hot texture keeps the
+    // full cache as far as the PC's memory goes; the card's rule is asked
+    // either way.
+    // (It was not: with the PC's memory tight this was the only pass, and
+    // a card at its line let nothing go whose title memory was still
+    // mapped. On a 16 GB card beside 32 GB of RAM, 3.8 GB of commit left,
+    // that was "no room, new textures wait" in 169 of 243 five-second
+    // lines of a session, from its ninth minute to its end: black walls,
+    // and trees that came and went. KyleS98/VIctory-Neo issue 7.)
+    let host_idle = crate::residency::host_texture_idle_ms();
     // For the trail (`crate::host::trail`): how many went, their bytes,
     // and the first one.
     let (mut went, mut bytes, mut first) = (0u64, 0u64, None);
     let all = textures();
-    // With a limit, the longest idle first.
-    let mut by_age: Vec<(u64, usize)> = Vec::new();
-    if most != u64::MAX {
-        for &at in all.iter() {
-            // SAFETY: as below.
-            let r = unsafe { &*(at as *const Resource) };
-            let used = r.host.used.load(Relaxed);
-            if used != 0 && fills(&r.desc) && crate::host::long_ago(used, idle_ms, IDLE_FRAMES) {
-                by_age.push((used & 0xffff_ffff, at));
-            }
-        }
-        by_age.sort_unstable();
-    }
-    // Without one, while textures are kept for minutes, a part of them at
-    // each look, the next one at the next: a play has over 100,000
-    // (`VICTORY_TEXTURE_SWEEP=whole`: all each time, as before).
+    // Without a limit, while textures are kept for minutes, a part of them
+    // at each look, the next one at the next: a play has over 100,000
+    // (`VICTORY_TEXTURE_SWEEP=whole`: all each time, as before). Each pass
+    // goes round by its own count.
     const PART: usize = 8192;
-    static FROM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static FROM: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
     static WHOLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let whole = *WHOLE.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_SWEEP").is_some_and(|v| v == "whole"));
-    let part = if most != u64::MAX {
-        0
-    } else if whole || (idle_ms < 60_000 && host_idle.is_none()) {
-        usize::MAX
-    } else {
-        PART
-    };
-    let from = if part == PART { FROM.load(Relaxed) } else { 0 };
-    let mut looked = 0;
     let began = std::time::Instant::now();
-    for at in all.range(from..).take(part).copied().chain(by_age.iter().map(|&(_, at)| at)) {
-        if bytes >= most {
-            break;
+    // `VICTORY_SWEEP_BOTH=0`: as it was, the PC's pass alone while its memory is tight.
+    static BOTH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let both = *BOTH.get_or_init(|| std::env::var_os("VICTORY_SWEEP_BOTH").is_none_or(|v| v != "0"));
+    for (for_host, idle_ms, most) in sweep_passes(host_idle, card, both).into_iter().flatten() {
+        // With a limit, the longest idle first.
+        let mut by_age: Vec<(u64, usize)> = Vec::new();
+        if most != u64::MAX {
+            for &at in all.iter() {
+                // SAFETY: as below.
+                let r = unsafe { &*(at as *const Resource) };
+                let used = r.host.used.load(Relaxed);
+                if used != 0 && fills(&r.desc) && crate::host::long_ago(used, idle_ms, IDLE_FRAMES) {
+                    by_age.push((used & 0xffff_ffff, at));
+                }
+            }
+            by_age.sort_unstable();
         }
-        looked += 1;
-        if part == PART {
-            FROM.store(if looked == PART { at + 1 } else { 0 }, Relaxed);
-        }
-        // SAFETY: a texture leaves the table before it is freed, under the
-        // lock held here (`Drop for Resource`).
-        let r = unsafe { &*(at as *const Resource) };
-        // (Without its lock first: most were used lately or have none.)
-        let used = r.host.used.load(Relaxed);
-        if used == 0 || !fills(&r.desc) || !crate::host::long_ago(used, idle_ms, IDLE_FRAMES) || crate::texture::host_wrote(at) {
-            continue;
-        }
-        if host_idle.is_some() {
-            // All of the placed texture's range, not just its first page:
-            // a smaller-but-mapped part would be lost with the copy. With
-            // neither end committed this is two queries and no walk
-            // (`texture::mapped_bytes`); a mapped first page answers at
-            // once. Portions mapped between the ends make it skip.
-            let unmapped = r.host.placed.load(Relaxed)
-                && footprint(&r.desc).is_some_and(|f| {
-                    f.size > 0 && crate::texture::mapped_bytes(r.data().cast_const(), f.size as usize) == 0
-                });
-            if !unmapped {
-                // Mapped, hot: the card's rule still decides when it may go.
+        let part = if most != u64::MAX {
+            0
+        } else if whole || (idle_ms < 60_000 && !for_host) {
+            usize::MAX
+        } else {
+            PART
+        };
+        let cursor = &FROM[usize::from(for_host)];
+        let from = if part == PART { cursor.load(Relaxed) } else { 0 };
+        let mut looked = 0;
+        // What this pass let go: the card's rule stops at its `most`.
+        let mut taken = 0u64;
+        for at in all.range(from..).take(part).copied().chain(by_age.iter().map(|&(_, at)| at)) {
+            if taken >= most {
+                break;
+            }
+            looked += 1;
+            if part == PART {
+                cursor.store(if looked == PART { at + 1 } else { 0 }, Relaxed);
+            }
+            // SAFETY: a texture leaves the table before it is freed, under the
+            // lock held here (`Drop for Resource`).
+            let r = unsafe { &*(at as *const Resource) };
+            // (Without its lock first: most were used lately or have none.)
+            let used = r.host.used.load(Relaxed);
+            if used == 0 || !fills(&r.desc) || !crate::host::long_ago(used, idle_ms, IDLE_FRAMES) || crate::texture::host_wrote(at) {
                 continue;
             }
-        }
-        let gone = {
-            let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
-            let idle = made.as_ref().is_some_and(|(host, _)| {
-                crate::host::long_ago(r.host.used.load(Relaxed), idle_ms, IDLE_FRAMES)
-                    && std::sync::Arc::strong_count(host) == 1
-                    && crate::host::references(&host.texture) == 1
-            });
-            if idle {
-                // Under the lock: the next use must not find the staging
-                // state of the texture let go (it says "uploaded").
-                crate::texture::unstage(at as This);
-                r.host.wanted.store(u32::MAX, Relaxed);
-                // Not used since: the looks pass it by (`used == 0`) until
-                // a use makes its copy again. Kept, it stayed idle and every
-                // look over the line sorted and locked it, finding nothing
-                // to let go: a look cost 3 ms after a minute and 14 ms after
-                // 30 (issue #12). The next use stamps it under this lock.
-                r.host.used.store(0, Relaxed);
-                made.take()
-            } else {
-                None
+            if for_host {
+                // All of the placed texture's range, not just its first page:
+                // a smaller-but-mapped part would be lost with the copy. With
+                // neither end committed this is two queries and no walk
+                // (`texture::mapped_bytes`); a mapped first page answers at
+                // once. Portions mapped between the ends make it skip.
+                let unmapped = r.host.placed.load(Relaxed)
+                    && footprint(&r.desc).is_some_and(|f| {
+                        f.size > 0 && crate::texture::mapped_bytes(r.data().cast_const(), f.size as usize) == 0
+                    });
+                if !unmapped {
+                    // Mapped, hot: the card's pass decides when it may go.
+                    continue;
+                }
             }
-        };
-        if let Some((host, _)) = gone {
-            r.host.gone.store(true, Relaxed);
-            KINDS[2].fetch_add(1, Relaxed);
-            KINDS[3].fetch_add(host.bytes, Relaxed);
-            went += 1;
-            bytes += host.bytes;
-            if first.is_none() {
-                first = Some(at);
+            let gone = {
+                let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+                let idle = made.as_ref().is_some_and(|(host, _)| {
+                    crate::host::long_ago(r.host.used.load(Relaxed), idle_ms, IDLE_FRAMES)
+                        && std::sync::Arc::strong_count(host) == 1
+                        && crate::host::references(&host.texture) == 1
+                });
+                if idle {
+                    // Under the lock: the next use must not find the staging
+                    // state of the texture let go (it says "uploaded").
+                    crate::texture::unstage(at as This);
+                    r.host.wanted.store(u32::MAX, Relaxed);
+                    // Not used since: the looks pass it by (`used == 0`) until
+                    // a use makes its copy again. Kept, it stayed idle and every
+                    // look over the line sorted and locked it, finding nothing
+                    // to let go: a look cost 3 ms after a minute and 14 ms after
+                    // 30 (issue #12). The next use stamps it under this lock.
+                    r.host.used.store(0, Relaxed);
+                    made.take()
+                } else {
+                    None
+                }
+            };
+            if let Some((host, _)) = gone {
+                r.host.gone.store(true, Relaxed);
+                KINDS[2].fetch_add(1, Relaxed);
+                KINDS[3].fetch_add(host.bytes, Relaxed);
+                went += 1;
+                bytes += host.bytes;
+                taken += host.bytes;
+                if first.is_none() {
+                    first = Some(at);
+                }
+                if for_host {
+                    HOST_PRESSURE[0].fetch_add(1, Relaxed);
+                    HOST_PRESSURE[1].fetch_add(host.bytes, Relaxed);
+                }
+                crate::host::retire(host);
             }
-            if host_idle.is_some() {
-                HOST_PRESSURE[0].fetch_add(1, Relaxed);
-                HOST_PRESSURE[1].fetch_add(host.bytes, Relaxed);
-            }
-            crate::host::retire(host);
         }
     }
     // The table of textures is let go first: `slot_evict` takes it itself,
@@ -2463,8 +2492,10 @@ pub(crate) fn let_go_idle() {
     SWEPT_US[1].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
     SWEPT_US[2].fetch_max(began.elapsed().as_micros() as u64, Relaxed);
     // Memory stack by skornuta (skornuta/victory-memory-stack 57fb136,
-    // GPL-3.0): `VICTORY_SLOT_EVICT=1`; without it, nothing.
-    slot_evict(memory, idle_ms, IDLE_FRAMES);
+    // GPL-3.0): `VICTORY_SLOT_EVICT=1`; without it, nothing. By the card's
+    // idle time, as before the PC's rule: that one's second is for copies
+    // of memory no longer mapped, not for textures slots still show.
+    slot_evict(memory, if both { card.0 } else { host_idle.unwrap_or(card.0) }, IDLE_FRAMES);
     if went > 0 {
         crate::host::trail(|| {
             format!(
@@ -2722,7 +2753,6 @@ pub(crate) static SWEPT_US: [std::sync::atomic::AtomicU64; 3] = [const { std::sy
 static HOST_PRESSURE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 #[cfg(windows)]
-#[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
 pub(crate) fn host_pressure_reclaimed() -> [u64; 2] {
     [
         HOST_PRESSURE[0].load(std::sync::atomic::Ordering::Relaxed),
@@ -5246,6 +5276,21 @@ float4 lit() : SV_Target { return 1.0; }
 
     /// The texture queue's line: the budget less 768 MiB or 5 %, never under
     /// 90 % of it.
+    /// The card's rule is asked whatever the PC's memory says (issue 7 of
+    /// VIctory-Neo: with the PC's pass alone a full card let nothing go
+    /// whose title memory was still mapped).
+    #[test]
+    fn the_sweep_asks_the_cards_rule_under_host_pressure_too() {
+        let card = (5_000, 300 << 20);
+        // Room enough on the PC: the card's pass alone.
+        assert_eq!(sweep_passes(None, card, true), [None, Some((false, 5_000, 300 << 20))]);
+        assert_eq!(sweep_passes(None, card, false), [None, Some((false, 5_000, 300 << 20))]);
+        // Tight: the PC's pass first, without a limit, then the card's with its own.
+        assert_eq!(sweep_passes(Some(1_000), card, true), [Some((true, 1_000, u64::MAX)), Some((false, 5_000, 300 << 20))]);
+        // The switch back: the PC's pass alone.
+        assert_eq!(sweep_passes(Some(1_000), card, false), [Some((true, 1_000, u64::MAX)), None]);
+    }
+
     #[test]
     fn room_line_follows_the_budget() {
         const MIB: u64 = 1 << 20;
