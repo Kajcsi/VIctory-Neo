@@ -34,14 +34,14 @@ by the project owner's decision (2026-11-23), entered as an exception in
 repository's licence does not cover them. Nothing else of this kind is
 accepted.
 
-## Pictures in the README (2026-11-29)
+## No pictures of the game (2026-11-29)
 
-The README shows four screenshots of this build's own picture. They are not
-stored in this tree: they are attached to the release `readme-pictures` of
-the repository and linked from the README, by the repository owner's
-decision of 2026-11-29. Nothing else follows from that: no picture of the
-game is accepted in the tree, in issues or in pull requests, and the check
-in `xtask/src/policy.rs` refuses image files as before.
+For some hours on 29 November 2026 the README linked four screenshots of
+this build's own picture, kept as assets of a release outside this tree.
+They were taken down the same day and that release deleted: a picture of the
+game is the game's, whoever's program drew it. No picture of the game is
+shown or linked from this repository, and none is accepted in the tree, in
+issues or in pull requests.
 
 ## Where data lives
 

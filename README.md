@@ -4,23 +4,6 @@
 your own files: 33 frames a second at 2560x1440 on an RTX 3090 Ti, 66 on
 screen with frame generation.**
 
-<table>
-  <tr>
-    <td width="50%"><img src="https://github.com/KyleS98/VIctory-Neo/releases/download/readme-pictures/neo-bathroom-mirror.jpg" alt="The first house's bathroom from the door: the mirror over the sink shows the character's face"><br><sub>The first house: mirrors reflect</sub></td>
-    <td width="50%"><img src="https://github.com/KyleS98/VIctory-Neo/releases/download/readme-pictures/neo-deck.jpg" alt="The deck behind the first house, looking over the water to the islands"><br><sub>The deck behind the house</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="https://github.com/KyleS98/VIctory-Neo/releases/download/readme-pictures/neo-cell.jpg" alt="The prologue's cell: the character at the window, the evening sun on her hair"><br><sub>The prologue's cell</sub></td>
-    <td width="50%"><img src="https://github.com/KyleS98/VIctory-Neo/releases/download/readme-pictures/neo-bathroom-sink.jpg" alt="A cutscene at the bathroom's sink, sunlight on the basin"><br><sub>A cutscene at the sink</sub></td>
-  </tr>
-</table>
-
-<sub>This build's own picture on one PC (GeForce RTX 3090 Ti, Series X profile
-at 2560x1440 from a 1280x720 scene with DLSS, AMD FSR 3 frame generation),
-grabbed from the game's window and scaled to 1920x1080. The numbers at the top
-left are the frames rendered and shown each second. The pictures are not in
-the source tree: [docs/asset-policy.md](docs/asset-policy.md).</sub>
-
 VIctory-Neo is a build of [VIctory](https://github.com/Marvisak/VIctory), the
 compatibility layer that runs an Xbox Series title natively on Windows. The
 title's own x86-64 code runs on your processor; the layer provides the
@@ -41,7 +24,7 @@ change in the game, and keeps what holds.
 | **Speed** | On an RTX 3090 Ti with a Ryzen 9 9950X3D: **33 to 34** frames a second rendered and **66 to 68** shown at 2560x1440; **38 to 39** at 1920x1080 on the Series S profile. [The table](#frame-rates) has the scenes. |
 | **Picture** | Characters, hair, clothes, textures, sky, sun and shadows are drawn. Mirrors reflect. On an NVIDIA card no shader of the title is left untranslated. |
 | **Light** | The title's own ray tracing does not run fast enough yet. An estimate stands in for bounce light and reflections: rooms are lit, reflections are blurry. |
-| **Upscaling and frames** | DLSS upscaling and frame generation on every RTX card (20, 30, 40, 50). The frames in between are made by AMD FSR 3, built in: it is what the pictures and numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. Not on Radeon or Arc yet: here FSR 3 frame generation runs only together with DLSS. [Quick start](#quick-start) has the commands. |
+| **Upscaling and frames** | DLSS upscaling and frame generation on every RTX card (20, 30, 40, 50). The frames in between are made by AMD FSR 3, built in: it is what the numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. Not on Radeon or Arc yet: here FSR 3 frame generation runs only together with DLSS. [Quick start](#quick-start) has the commands. |
 | **Input** | A controller, or keyboard and mouse: the mouse aims the camera directly (no stick in between), a PC key layout, and the game's prompts show the keys you press. |
 | **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention), 32 GB of RAM, a card with 16 GB to be comfortable, an SSD. |
 | **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, title cards under frame generation, dark screens, 8 GB cards, memory. |
@@ -71,7 +54,7 @@ will play with:
 target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --preload
 ```
 
-**The pictures above** are the Series X profile at 2560x1440 from a 1280x720
+**The numbers at the top** are the Series X profile at 2560x1440 from a 1280x720
 scene, with frame generation:
 
 ```powershell
@@ -288,8 +271,8 @@ cell at 17 to 19 frames a second.
   the title scales what glows by what its rays found of the room, which
   without the rays is nothing; not confirmed in this tree.
 - **Cloth looks faceted** in some close shots (a T-shirt's folds show their
-  triangles, as in the picture at the sink above). Not looked into yet, nor
-  compared with the console.
+  triangles: a cutscene at the first house's sink shows it). Not looked into
+  yet, nor compared with the console.
 - **Cards with 8 GB.** The card goes over its budget after a scene change,
   Windows then pages its memory and the frame rate falls to 2 or 3
   ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)). Held to a
