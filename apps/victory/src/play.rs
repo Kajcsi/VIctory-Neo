@@ -116,13 +116,6 @@ const SETTINGS: &[(&str, &str)] = &[
     // NaN and infinity in written colours become 0 (no black blobs spread
     // by blur and the temporal upscaler)
     ("VICTORY_NAN_SCRUB", "1"),
-    // Neo: the wave64 compute programs upstream's stricter proof of LDS writes refuses on a
-    // 32-lane card (its pull request 43, issue 1435) keep the form they had before it. Dropped,
-    // as upstream leaves them, that was 38 programs refused in a full preload where 6 had been,
-    // 24 of them in the prologue: the reflections' ray prepass, the temporal resolves, the
-    // particles' updates, the shadows' classification. The passes Neo's stand-in follows were
-    // no longer dispatched, and rooms and title cards came out white (RTX 3090 Ti, 2026-11-28).
-    ("VICTORY_LDS_LAST_RESORT", "1"),
     // Pixel programs keep the console's early depth test
     ("VICTORY_EARLY_DEPTH", "1"),
     // 默认跳过人脸重定位和热浪过程；启用人脸修复的启动器会只保留热浪跳过。

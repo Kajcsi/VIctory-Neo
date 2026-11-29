@@ -94,9 +94,6 @@ mod filter3d_tests;
 mod intersect_tests;
 #[cfg(all(windows, any(test, feature = "host")))]
 pub mod host;
-mod lds;
-#[cfg(test)]
-mod lds_loop_tests;
 mod lower;
 mod own_bits;
 #[cfg(all(test, windows))]
@@ -646,22 +643,7 @@ fn emit_once(
     io: &io::Io,
     res: &resource::Resources,
 ) -> Result<HostShader, ShaderError> {
-    let strict = emit_strict(c, native, p, st, io, res);
-    // A wave64 program left at 64 lanes on a 32-lane host is dropped: try it once more with
-    // the LDS write-only shortcut, the rule before #43 ([`lds::with_last_resort`]).
-    match &strict {
-        Err(ShaderError::Unsupported { what, .. })
-            if *what == "no wave32 lowering for this wave64 program"
-                && lower::host_max_wave() == 32
-                && lds::last_resort_on() =>
-        {
-            match lds::with_last_resort(|| emit_strict(c, native, p, st, io, res)) {
-                Ok(shader) => Ok(shader),
-                Err(_) => strict,
-            }
-        }
-        _ => strict,
-    }
+    emit_strict(c, native, p, st, io, res)
 }
 
 fn emit_strict(
