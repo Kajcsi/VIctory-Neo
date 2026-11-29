@@ -388,6 +388,9 @@ others have not been sent yet:
       to 2.2 s, and upstream's alone 8.1, where Neo's alone ran 34.9.
     - The fix of item 12 is in this tree's shape (its sweep also has a
       flush on F7 and F8).
+    - Of the pull requests of items 10 and 11, 394 and 1161 are upstream's
+      own now, and 1094, closed there, is no longer carried; 1014 and 1038
+      still are.
     - Upstream leaves the reflections' miss program out for opaque and
       transparent surfaces; that is kept here (`VICTORY_RAYMISS_KEEP=1` runs
       it, and Neo's stand-in after it, as before the merge: 32.2 and 33.1
