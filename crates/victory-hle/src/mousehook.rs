@@ -755,6 +755,17 @@ pub fn vehicle_seat() -> VehicleSeat {
     seat
 }
 
+/// The seat [`vehicle_seat`] found last (the input poll asks it while native
+/// mouse aiming is on; `None` before that). Reads no title memory.
+pub fn last_seat() -> VehicleSeat {
+    match LAST_LOGGED_SEAT.load(Ordering::Relaxed) {
+        1 => VehicleSeat::Driver,
+        2 => VehicleSeat::Passenger,
+        3 => VehicleSeat::AircraftPilot,
+        _ => VehicleSeat::None,
+    }
+}
+
 /// Installs the native mouse camera hook if `VICTORY_NATIVE_MOUSE=1`.
 ///
 /// # Safety

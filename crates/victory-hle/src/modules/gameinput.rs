@@ -19,7 +19,7 @@ use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-use victory_core::pad::{PadControl, fallback_key};
+use victory_core::pad::{PadControl, PadInput, PadInputs, fallback_key};
 
 use super::xasync::{E_INVALIDARG, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
@@ -1109,16 +1109,175 @@ impl State {
     }
 }
 
+/// The title's prompts as key caps (`Ok`: the inputs to show on foot and, with
+/// native mouse aiming, in the driver's seat) or as its own gamepad pictures
+/// (`Err`: why). `VICTORY_PROMPTS=keys` asks for key caps, `=gamepad` for the
+/// pictures; unset, key caps are shown where the keyboard and mouse are what
+/// the start set up to play with: a layout (`VICTORY_PAD_KEYS`) or native
+/// mouse aiming (`VICTORY_NATIVE_MOUSE=1`). With neither, nothing of the
+/// title is changed. Asked once, before the title runs.
 #[cfg(windows)]
-/// Whether the active input path uses the keys pictured by the stock prompt renderer.
-pub fn uses_stock_key_prompts() -> bool {
-    stock_key_prompts_for(
-        native_mouse_enabled(),
-        std::env::var_os("VICTORY_MNK_BINDINGS").is_some(),
-    )
+pub fn key_prompts() -> Result<Vec<PadInputs>, &'static str> {
+    let mode = std::env::var("VICTORY_PROMPTS").unwrap_or_default();
+    let native = native_mouse_enabled();
+    let bindings_set = std::env::var_os("VICTORY_MNK_BINDINGS").is_some();
+    // The layout is read only where the switch leaves it to decide.
+    let layout = || !pad_keys().is_empty();
+    prompt_choice(mode.trim(), layout, native, bindings_set)?;
+    let given = pad_keys();
+    let mouse = native || (look().is_some() && super::lifecycle::enabled("VICTORY_MOUSE_CAPTURE"));
+    let mut sets = vec![prompt_inputs(given, native, mouse, VehicleSeat::None)];
+    if native {
+        sets.push(prompt_inputs(given, native, mouse, VehicleSeat::Driver));
+    }
+    Ok(sets)
 }
 
-/// [`uses_stock_key_prompts`] for native mouse aiming and a bindings file.
+/// The set of [`key_prompts`] for the seat the input poll saw last: the
+/// driver's seat's (1) there, the one on foot (0) elsewhere. Reads no title
+/// memory.
+#[cfg(windows)]
+pub fn key_prompt_set() -> usize {
+    usize::from(crate::mousehook::last_seat() == VehicleSeat::Driver)
+}
+
+/// [`key_prompts`]' choice for the switch `mode`, whether the start gave a
+/// layout, native mouse aiming and a bindings file.
+#[cfg(windows)]
+fn prompt_choice(
+    mode: &str,
+    layout: impl FnOnce() -> bool,
+    native: bool,
+    bindings_set: bool,
+) -> Result<(), &'static str> {
+    match mode {
+        "gamepad" => Err("VICTORY_PROMPTS=gamepad"),
+        "keys" | "" if !stock_key_prompts_for(native, bindings_set) => Err(
+            "the F1 key bindings profile drives the keyboard (native mouse aiming off), and its keys are not shown",
+        ),
+        "keys" => Ok(()),
+        "" if native || layout() => Ok(()),
+        "" => Err(
+            "no keyboard layout (VICTORY_PAD_KEYS) and no native mouse aiming (VICTORY_NATIVE_MOUSE=1); VICTORY_PROMPTS=keys shows the keys",
+        ),
+        _ => Err("VICTORY_PROMPTS is neither keys nor gamepad"),
+    }
+}
+
+/// The control a button bit of [`PadState`] is.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn button_control(bit: u32) -> Option<PadControl> {
+    use PadControl as C;
+    Some(match bit {
+        MENU => C::Menu,
+        VIEW => C::View,
+        A => C::A,
+        B => C::B,
+        X => C::X,
+        Y => C::Y,
+        UP => C::Up,
+        DOWN => C::Down,
+        LEFT => C::Left,
+        RIGHT => C::Right,
+        LEFT_SHOULDER => C::LeftShoulder,
+        RIGHT_SHOULDER => C::RightShoulder,
+        LEFT_STICK => C::LeftStick,
+        RIGHT_STICK => C::RightStick,
+        _ => return None,
+    })
+}
+
+/// What a prompt shows for each control: the input that drives it in
+/// [`fallback_seated`] and the mouse's mapping, `given` being the start's
+/// keys ([`pad_keys`]), `native` native mouse aiming, `mouse` whether the
+/// mouse turns the camera and its buttons press (native aiming, or [`Look`]
+/// with the pointer captured), in the vehicle seat `seat`. Where several
+/// inputs drive a control the first found is shown: in the driver's seat its
+/// throttle, brake and tipping keys; then the start's keys, in the order
+/// given; then the mouse; then upstream's shooter keys ([`NATIVE_BUTTONS`]);
+/// then the stand-in pad's own keys. A control nothing drives has none, and
+/// its prompt keeps the title's picture.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn prompt_inputs(given: &[(u8, PadKey)], native: bool, mouse: bool, seat: VehicleSeat) -> PadInputs {
+    use PadControl as C;
+    let driving = seat == VehicleSeat::Driver;
+    let seat_key = |vk: u8| driving && matches!(vk, 0xA0..=0xA3);
+    let given_key = |vk: u8| given.iter().any(|(k, _)| *k == vk);
+    let mut inputs = PadInputs::none();
+    let mut offer = |control: PadControl, input: PadInput| {
+        if inputs.get(control).is_none() {
+            inputs.set(control, Some(input));
+        }
+    };
+    if driving {
+        for (trigger, stick) in [(C::RightTrigger, C::LeftStickUp), (C::LeftTrigger, C::LeftStickDown)] {
+            let vk = fallback_key(stick);
+            if !given_key(vk) {
+                offer(trigger, PadInput::Key(vk));
+            }
+        }
+        offer(C::LeftStickUp, PadInput::Key(0xA0));
+        offer(C::LeftStickDown, PadInput::Key(0xA2));
+    }
+    for &(vk, key) in given.iter().filter(|(vk, _)| !seat_key(*vk)) {
+        let control = match key {
+            PadKey::Button(bit) => button_control(bit),
+            PadKey::LeftTrigger => Some(C::LeftTrigger),
+            PadKey::RightTrigger => Some(C::RightTrigger),
+        };
+        if let Some(control) = control {
+            offer(control, PadInput::Key(vk));
+        }
+    }
+    if mouse {
+        // As `overlay_mouse_mapping` and `MouseLook::pad` have the buttons.
+        let (left, right) = if native && driving {
+            (C::RightShoulder, C::LeftShoulder)
+        } else {
+            (C::RightTrigger, C::LeftTrigger)
+        };
+        offer(left, PadInput::MouseLeft);
+        offer(right, PadInput::MouseRight);
+        offer(C::RightStick, PadInput::MouseMiddle);
+        for stick in [C::RightStickUp, C::RightStickDown, C::RightStickLeft, C::RightStickRight] {
+            offer(stick, PadInput::MouseMove);
+        }
+    }
+    let shooter = NATIVE_BUTTONS.iter().filter(|_| native);
+    for &(vk, bit) in shooter.chain(&FALLBACK_BUTTONS) {
+        if !seat_key(vk)
+            && !given_key(vk)
+            && let Some(control) = button_control(bit)
+        {
+            offer(control, PadInput::Key(vk));
+        }
+    }
+    for &control in PadControl::ALL {
+        let axis = matches!(
+            control,
+            C::LeftTrigger
+                | C::RightTrigger
+                | C::LeftStickUp
+                | C::LeftStickDown
+                | C::LeftStickLeft
+                | C::LeftStickRight
+                | C::RightStickUp
+                | C::RightStickDown
+                | C::RightStickLeft
+                | C::RightStickRight
+        );
+        // In the driver's seat W and S are the triggers, not the stick.
+        let replaced = driving && matches!(control, C::LeftStickUp | C::LeftStickDown);
+        let vk = fallback_key(control);
+        if axis && !replaced && !given_key(vk) {
+            offer(control, PadInput::Key(vk));
+        }
+    }
+    inputs
+}
+
+/// Whether the active input path reads the stand-in pad's keys, for native
+/// mouse aiming and a bindings file.
 #[cfg(windows)]
 fn stock_key_prompts_for(native_mouse: bool, bindings_set: bool) -> bool {
     // With F1's MOUSE AND KEYBOARD the launcher supplies a bindings file. Only
@@ -3392,6 +3551,126 @@ mod tests {
         assert!(stock_key_prompts_for(true, true));
         // The legacy sampler reads the profile, whose keys may differ.
         assert!(!stock_key_prompts_for(false, true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn prompts_are_key_caps_where_the_start_plays_with_keys_and_mouse() {
+        use super::prompt_choice;
+        let unasked = || -> bool { panic!("the layout is not read") };
+        // A pad player: no layout, no native mouse aiming.
+        assert!(prompt_choice("", || false, false, false).is_err());
+        assert!(prompt_choice("", || true, false, false).is_ok());
+        assert!(prompt_choice("", unasked, true, false).is_ok());
+        // Native mouse aiming reads the stand-in pad whatever the profile.
+        assert!(prompt_choice("", unasked, true, true).is_ok());
+        // The legacy sampler reads the profile, whose keys are not known here.
+        assert!(prompt_choice("", unasked, false, true).is_err());
+        assert!(prompt_choice("keys", unasked, false, true).is_err());
+        // Forced either way.
+        assert!(prompt_choice("keys", unasked, false, false).is_ok());
+        assert!(prompt_choice("gamepad", unasked, true, false).is_err());
+        assert!(prompt_choice("other", unasked, true, false).is_err());
+    }
+
+    const RIGHT_STICK_WAYS: [PadControl; 4] = [
+        PadControl::RightStickUp,
+        PadControl::RightStickDown,
+        PadControl::RightStickLeft,
+        PadControl::RightStickRight,
+    ];
+
+    #[test]
+    fn pc_layout_prompts_show_its_keys_and_the_mouse() {
+        use super::{VehicleSeat, parse_pad_keys, prompt_inputs};
+        use victory_core::pad::{PadControl as C, PadInput as I};
+        let pc = parse_pad_keys("pc");
+
+        // Neo's mouse look on the stick, native mouse aiming off.
+        let shown = prompt_inputs(&pc, false, true, VehicleSeat::None);
+
+        assert_eq!(shown.get(C::A), Some(I::Key(0xA0)), "left Shift");
+        assert_eq!(shown.get(C::X), Some(I::Key(0x20)), "Space");
+        // Q (the layout's) and E (the stand-in's) are both RB: the layout's first.
+        assert_eq!(shown.get(C::RightShoulder), Some(I::Key(b'Q')));
+        for way in RIGHT_STICK_WAYS {
+            assert_eq!(shown.get(way), Some(I::MouseMove), "{way:?}");
+        }
+        assert_eq!(shown.get(C::Y), Some(I::Key(b'F')));
+        assert_eq!(shown.get(C::B), Some(I::Key(b'R')));
+        assert_eq!(shown.get(C::LeftShoulder), Some(I::Key(0x09)), "Tab");
+        assert_eq!(shown.get(C::LeftStick), Some(I::Key(0xA2)), "left Ctrl");
+        assert_eq!(shown.get(C::RightStick), Some(I::Key(b'C')));
+        assert_eq!(shown.get(C::View), Some(I::Key(b'V')));
+        assert_eq!(shown.get(C::Menu), Some(I::Key(0x1B)), "Esc");
+        assert_eq!(shown.get(C::RightTrigger), Some(I::MouseLeft));
+        assert_eq!(shown.get(C::LeftTrigger), Some(I::MouseRight));
+        assert_eq!(shown.get(C::LeftStickUp), Some(I::Key(b'W')));
+        assert_eq!(shown.get(C::LeftStickLeft), Some(I::Key(b'A')));
+        assert_eq!(shown.get(C::Up), Some(I::Key(0x26)), "up arrow");
+
+        // Without the mouse the right stick is the stand-in's letters and
+        // the triggers its keys.
+        let keys_only = prompt_inputs(&pc, false, false, VehicleSeat::None);
+        assert_eq!(keys_only.get(C::RightStickUp), Some(I::Key(b'I')));
+        assert_eq!(keys_only.get(C::LeftTrigger), Some(I::Key(b'Z')));
+        // C is R3 in the layout: the right trigger has no key left.
+        assert_eq!(keys_only.get(C::RightTrigger), None);
+    }
+
+    #[test]
+    fn the_drivers_seat_with_native_mouse_shows_w_and_s_on_the_triggers() {
+        use super::{VehicleSeat, parse_pad_keys, prompt_inputs};
+        use victory_core::pad::{PadControl as C, PadInput as I};
+
+        for given in [Vec::new(), parse_pad_keys("pc")] {
+            let shown = prompt_inputs(&given, true, true, VehicleSeat::Driver);
+
+            assert_eq!(shown.get(C::RightTrigger), Some(I::Key(b'W')), "{given:?}");
+            assert_eq!(shown.get(C::LeftTrigger), Some(I::Key(b'S')), "{given:?}");
+            assert_eq!(shown.get(C::LeftStickUp), Some(I::Key(0xA0)), "{given:?}");
+            assert_eq!(shown.get(C::LeftStickDown), Some(I::Key(0xA2)), "{given:?}");
+            assert_eq!(shown.get(C::LeftStickLeft), Some(I::Key(b'A')), "{given:?}");
+            for way in RIGHT_STICK_WAYS {
+                assert_eq!(shown.get(way), Some(I::MouseMove), "{way:?}");
+            }
+        }
+        let stock = prompt_inputs(&[], true, true, VehicleSeat::Driver);
+        // The mouse buttons are the bumpers in the driver's seat.
+        assert_eq!(stock.get(C::RightShoulder), Some(I::MouseLeft));
+        assert_eq!(stock.get(C::LeftShoulder), Some(I::MouseRight));
+
+        let pc = prompt_inputs(&parse_pad_keys("pc"), true, true, VehicleSeat::Driver);
+        assert_eq!(pc.get(C::RightShoulder), Some(I::Key(b'Q')));
+        // Left Shift tips the vehicle there: A is the stand-in's Enter.
+        assert_eq!(pc.get(C::A), Some(I::Key(0x0D)));
+        // Left Ctrl tips it too, and F is Y: nothing presses the left stick.
+        assert_eq!(pc.get(C::LeftStick), None);
+    }
+
+    #[test]
+    fn native_mouse_aiming_on_foot_shows_the_shooter_keys_and_the_mouse() {
+        use super::{VehicleSeat, prompt_inputs};
+        use victory_core::pad::{PadControl as C, PadInput as I};
+
+        let shown = prompt_inputs(&[], true, true, VehicleSeat::None);
+
+        assert_eq!(shown.get(C::A), Some(I::Key(0x20)), "Space");
+        assert_eq!(shown.get(C::B), Some(I::Key(b'R')));
+        assert_eq!(shown.get(C::LeftStick), Some(I::Key(0xA0)), "left Shift");
+        assert_eq!(shown.get(C::RightStick), Some(I::MouseMiddle));
+        assert_eq!(shown.get(C::RightTrigger), Some(I::MouseLeft));
+        assert_eq!(shown.get(C::LeftTrigger), Some(I::MouseRight));
+        assert_eq!(shown.get(C::RightShoulder), Some(I::Key(b'E')));
+        assert_eq!(shown.get(C::LeftStickUp), Some(I::Key(b'W')));
+    }
+
+    #[test]
+    fn the_stand_in_pad_alone_shows_its_own_keys() {
+        use super::{VehicleSeat, prompt_inputs};
+        use victory_core::pad::PadInputs;
+
+        assert_eq!(prompt_inputs(&[], false, false, VehicleSeat::None), PadInputs::stock());
     }
 
     #[test]

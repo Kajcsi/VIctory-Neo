@@ -351,7 +351,7 @@ pub fn run(
     let watched = victory_hle::modules::bvhwatch::Interpose { inner: &with_dlls };
     let interposed = victory_hle::modules::fidelityfx::Interpose { inner: &watched };
     show(&exe_name, image.bind_imports(&interposed, policy)?);
-    if execute && std::env::var_os("VICTORY_PROMPTS").is_none_or(|mode| mode == "keys") {
+    if execute {
         show_keys_in_prompts(&image, build);
     }
     if execute {
@@ -425,23 +425,35 @@ pub fn run(
     Ok(())
 }
 
+/// Key caps of the running layout in the title's prompts, where the start
+/// plays with the keyboard and mouse (`gameinput::key_prompts`); otherwise
+/// nothing of the title is touched.
 #[cfg(windows)]
 fn show_keys_in_prompts(
     image: &victory_loader::LoadedImage,
     build: Option<&victory_game::KnownBuild>,
 ) {
+    use victory_hle::modules::gameinput;
+    let variants = match gameinput::key_prompts() {
+        Ok(variants) => variants,
+        Err(why) => {
+            println!("prompts        gamepad pictures: {why}");
+            return;
+        }
+    };
     let Some(build) = build else {
         println!("prompts        gamepad pictures: keyboard prompts require a known build");
         return;
     };
-    if !victory_hle::modules::gameinput::uses_stock_key_prompts() {
-        println!("prompts        gamepad pictures: controller mode or legacy keyboard profile");
-        return;
-    }
+    let sets = variants.len();
+    let caps = victory_game::prompts::hook::KeyCaps {
+        variants,
+        pick: gameinput::key_prompt_set,
+    };
     // SAFETY: the original executable's hash matched this build. The mapped
     // image is bound and no title thread is running yet.
-    match unsafe { victory_game::prompts::hook::install(image, build.key_prompts) } {
-        Ok(()) => println!("prompts        keyboard keys: hook placed"),
+    match unsafe { victory_game::prompts::hook::install(image, build.key_prompts, caps) } {
+        Ok(()) => println!("prompts        keyboard keys: hook placed ({sets} set(s) of keys)"),
         Err(refused) => println!("prompts        gamepad pictures: {refused}"),
     }
 }

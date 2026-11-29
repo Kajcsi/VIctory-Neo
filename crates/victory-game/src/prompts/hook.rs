@@ -6,7 +6,10 @@
 //! when that movie is the icon movie, a redrawn copy is kept. A movie that
 //! later loads the icon movie by name is answered with the copy's address;
 //! one that asks while the copy is still being drawn gets the original.
-//! Nothing else about a request changes.
+//! Nothing else about a request changes. A copy is drawn for each set of
+//! inputs [`KeyCaps`] names, and a movie that loads the icon movie gets the
+//! one [`KeyCaps::pick`] names at that moment (Neo: on foot, or in the
+//! driver's seat).
 
 use std::cell::OnceCell;
 use std::ffi::{CString, c_char, c_void};
@@ -14,10 +17,40 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
+use victory_core::pad::PadInputs;
 use victory_formats::gfx;
 use victory_loader::{LoadedImage, SlotError};
 
-use super::{HookOffsets, Refusal, font::Fonts, key_caps};
+use super::{HookOffsets, Refusal, font::Fonts, key_caps_for};
+
+/// What the key caps show: the inputs of each set they are drawn for, and
+/// which set a movie that loads the icon movie gets.
+#[derive(Clone, Debug)]
+pub struct KeyCaps {
+    /// The sets of inputs, the first the one shown when `pick` names none.
+    pub variants: Vec<PadInputs>,
+    /// The set to show now, by its place in `variants`; asked each time a
+    /// movie loads the icon movie by name, from the thread that loads it.
+    pub pick: fn() -> usize,
+}
+
+impl KeyCaps {
+    /// The stand-in gamepad's own keys, and nothing else.
+    fn stock() -> Self {
+        Self {
+            variants: vec![PadInputs::stock()],
+            pick: || 0,
+        }
+    }
+}
+
+/// The key caps [`install`] was given; the stock keys where it was not
+/// called (the tests).
+static CAPS: OnceLock<KeyCaps> = OnceLock::new();
+
+fn caps() -> &'static KeyCaps {
+    CAPS.get_or_init(KeyCaps::stock)
+}
 
 /// The size of the buffer a string's text is read into: text of 511 bytes
 /// and its NUL at most.
@@ -109,10 +142,11 @@ fn warn_once(warning: Warning) {
     }
 }
 
-/// A movie the store handed over and our redrawn copy of it.
+/// A movie the store handed over and our redrawn copies of it, one for each
+/// set of [`KeyCaps::variants`].
 struct Drawn {
     original: Box<[u8]>,
-    redrawn: &'static [u8],
+    redrawn: &'static [&'static [u8]],
 }
 
 /// Where the store keeps a movie we have a redrawn copy of.
@@ -120,7 +154,7 @@ struct Stored {
     tag: String,
     address: usize,
     len: usize,
-    redrawn: &'static [u8],
+    redrawn: &'static [&'static [u8]],
 }
 
 /// The redrawn movies, one per distinct original; icon movies that could
@@ -151,19 +185,28 @@ pub enum Refused {
     NotATitlePointer,
     #[error("the hook is already placed")]
     AlreadyPlaced,
+    #[error("no keys to show")]
+    NoKeys,
     #[error(transparent)]
     Slot(#[from] SlotError),
 }
 
-/// Replaces the title's movie address pointer with [`movie_address`]. The
-/// pointer is read and checked, and the title's functions kept, before it
-/// is written.
+/// Replaces the title's movie address pointer with [`movie_address`], for
+/// key caps of `caps`. The pointer is read and checked, and the title's
+/// functions kept, before it is written.
 ///
 /// # Safety
 ///
 /// `image` is the mapped and bound image of the build `offsets` belong to,
 /// and no title thread runs yet.
-pub unsafe fn install(image: &LoadedImage, offsets: HookOffsets) -> Result<(), Refused> {
+pub unsafe fn install(
+    image: &LoadedImage,
+    offsets: HookOffsets,
+    caps: KeyCaps,
+) -> Result<(), Refused> {
+    if caps.variants.is_empty() {
+        return Err(Refused::NoKeys);
+    }
     let assign_string = image.code_address(offsets.string_assign.0)?;
     let slot = offsets.movie_address_builder.0;
     // SAFETY: no title thread runs, per the caller.
@@ -184,6 +227,7 @@ pub unsafe fn install(image: &LoadedImage, offsets: HookOffsets) -> Result<(), R
             assign_string: std::mem::transmute::<usize, AssignString>(assign_string),
         }
     };
+    CAPS.set(caps).map_err(|_| Refused::AlreadyPlaced)?;
     TITLE.set(title).map_err(|_| Refused::AlreadyPlaced)?;
     let hook: BuildAddress = movie_address;
     // SAFETY: no title thread runs, per the caller.
@@ -296,10 +340,12 @@ unsafe fn copy_of(memory: &InMemory) -> Option<Box<[u8]>> {
     Some(copy.into_boxed_slice())
 }
 
-/// The redrawn copy of `original`, drawn once for each distinct original.
-/// `None` when it is not the icon movie or cannot be drawn; an icon movie
-/// that cannot be drawn is remembered, and not tried again.
-fn redrawn(original: Box<[u8]>) -> Option<&'static [u8]> {
+/// The redrawn copies of `original`, one for each set of
+/// [`KeyCaps::variants`], drawn once for each distinct original. `None` when
+/// it is not the icon movie or cannot be drawn for the first set; an icon
+/// movie that cannot be drawn is remembered, and not tried again. A later
+/// set that cannot be drawn shows the first set's copy.
+fn redrawn(original: Box<[u8]>) -> Option<&'static [&'static [u8]]> {
     let drawn_before = |kept: &Kept| {
         kept.drawn
             .iter()
@@ -322,18 +368,32 @@ fn redrawn(original: Box<[u8]>) -> Option<&'static [u8]> {
     }
     let fonts = OnceCell::new();
     let glyph = |character| fonts.get_or_init(Fonts::open).glyph(character);
-    let warning = match key_caps(&original, &glyph) {
+    let (first, rest) = caps().variants.split_first()?;
+    let warning = match key_caps_for(&original, first, &glyph) {
         Ok(drawn) => {
-            let drawn = drawn.into_boxed_slice();
+            let others: Vec<Option<Box<[u8]>>> = rest
+                .iter()
+                .map(|inputs| key_caps_for(&original, inputs, &glyph).ok())
+                .map(|drawn| drawn.map(Vec::into_boxed_slice))
+                .collect();
             let mut kept = kept();
             if let Some(redrawn) = drawn_before(&kept) {
                 return Some(redrawn);
             }
-            let redrawn: &'static [u8] = Box::leak(drawn);
+            let first: &'static [u8] = Box::leak(drawn.into_boxed_slice());
+            let copies: Vec<&'static [u8]> = std::iter::once(first)
+                .chain(
+                    others
+                        .into_iter()
+                        .map(|drawn| drawn.map_or(first, |d| &*Box::leak(d))),
+                )
+                .collect();
+            let redrawn: &'static [&'static [u8]] = Box::leak(copies.into_boxed_slice());
             kept.drawn.push(Drawn { original, redrawn });
             drop(kept);
             tracing::info!(
-                bytes = redrawn.len(),
+                bytes = first.len(),
+                sets = redrawn.len(),
                 "prompts: key caps drawn into the icon movie"
             );
             return Some(redrawn);
@@ -376,15 +436,20 @@ unsafe fn keep(memory: &InMemory) {
     });
 }
 
-/// The redrawn copy of the movie the store keeps at `memory`.
+/// The redrawn copy of the movie the store keeps at `memory`, for the set
+/// of inputs [`KeyCaps::pick`] names now.
 fn served(memory: &InMemory) -> Option<&'static [u8]> {
-    kept()
+    let copies = kept()
         .stored
         .iter()
         .find(|stored| {
             stored.tag == memory.tag && stored.address == memory.address && stored.len == memory.len
         })
-        .map(|stored| stored.redrawn)
+        .map(|stored| stored.redrawn)?;
+    copies
+        .get((caps().pick)())
+        .or_else(|| copies.first())
+        .copied()
 }
 
 /// Answers a movie that loads the icon movie by name with our copy.
