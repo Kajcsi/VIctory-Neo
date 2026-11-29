@@ -24,6 +24,7 @@ use crate::structure::{Atom, Bool, LaneExit, Structured};
 /// it shares the emitter's state.
 #[path = "intersect.rs"]
 pub(super) mod intersect;
+mod amd;
 mod round16;
 
 type Why = &'static str;
@@ -8716,7 +8717,7 @@ impl<'a> Lower<'a> {
         (first, props, image, uav, used)
         };
         let src = Source::Loaded { load: site, first };
-        let h = self.handle(site, &src, false, props)?;
+        let h = self.size_view_handle(site, first, &src, props, image.is_none())?;
         let c = self.cur;
         let i32t = self.s.t.i32;
         let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
@@ -15604,7 +15605,9 @@ mod tests {
                 .call_args("dx.op.createHandleFromHeap")
                 .map(|args| m.address_value(args[1], &[160, 2, 3]))
                 .collect();
-            assert_eq!(slots, [Some((160 + (2 << 5) + (3 << 5) + 32) >> 5)]);
+            // The loads' handle, and the size query's own one at the same index.
+            assert!(!slots.is_empty());
+            assert!(slots.iter().all(|&s| s == Some((160 + (2 << 5) + (3 << 5) + 32) >> 5)), "{slots:?}");
         }));
         lower_with(
             &resource::tests::TWO_TERM_TABLE_LOAD,
