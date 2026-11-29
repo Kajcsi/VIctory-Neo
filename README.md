@@ -339,6 +339,11 @@ game. The full list, with the numbers of each, is in
   came out white here and the sun did not reach characters. Neo takes both
   rules back out and carries a pull request of that tree (merged there since)
   that gives 17 of those programs an exact form. A full preload leaves no shader untranslated.
+- **Rooms lit as they should be.** A table the title's lighting reads was
+  never filled (a loop cut short), and everything lit indirectly came out
+  at half to two thirds of its light. Filled, the cell's walls are 40 %
+  brighter and the first house is close to the console's. Found by
+  gtport646.
 - **Mirrors reflect.** The title draws what a mirror shows as a second view;
   two faults kept it empty and then black. The fix of the second went to
   that tree as a
@@ -401,9 +406,12 @@ people's:
   **RomanFama592**, whose open
   [pull request 1944](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/1944)
   for cards of 8 GB is carried here.
-- **Melow-code**, for two pull requests here: the fix of the scalar minimum
-  and maximum's flag ([8](https://github.com/KyleS98/VIctory-Neo/pull/8),
-  after TaynanGT's in Vice-Tay), and the list of the five fixes of that
+- **Melow-code**, for five pull requests here: two flags of the scalar
+  instructions ([8](https://github.com/KyleS98/VIctory-Neo/pull/8), after
+  TaynanGT's in Vice-Tay, and [12](https://github.com/KyleS98/VIctory-Neo/pull/12)),
+  BC7 indices in BCPack ([13](https://github.com/KyleS98/VIctory-Neo/pull/13)),
+  ten faults of the wave64 fold ([14](https://github.com/KyleS98/VIctory-Neo/pull/14)),
+  and the list of the five fixes of that
   tree Neo was missing most ([9](https://github.com/KyleS98/VIctory-Neo/pull/9):
   the trees' culling, the transmission tiles, the faces, the ambient depth,
   the depth planes' views; their authors are EspressU, xss3009,
