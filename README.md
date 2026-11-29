@@ -41,7 +41,7 @@ change in the game, and keeps what holds.
 | **Speed** | On an RTX 3090 Ti with a Ryzen 9 9950X3D: **33 to 34** frames a second rendered and **66 to 68** shown at 2560x1440; **38 to 39** at 1920x1080 on the Series S profile. [The table](#frame-rates) has the scenes. |
 | **Picture** | Characters, hair, clothes, textures, sky, sun and shadows are drawn. Mirrors reflect. On an NVIDIA card no shader of the title is left untranslated. |
 | **Light** | The title's own ray tracing does not run fast enough yet. An estimate stands in for bounce light and reflections: rooms are lit, reflections are blurry. |
-| **Upscaling and frames** | DLSS, DLSS frame generation (RTX 40 and 50), AMD FSR 3 frame generation (any card). |
+| **Upscaling and frames** | DLSS upscaling on every RTX card (20, 30, 40, 50). Frame generation on any of them and on Radeon: AMD FSR 3, built in; it is what the pictures and numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. [Quick start](#quick-start) has the commands. |
 | **Input** | A controller, or keyboard and mouse. |
 | **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention), 32 GB of RAM, a card with 16 GB to be comfortable, an SSD. |
 | **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, title cards under frame generation, dark screens, 8 GB cards, memory. |
@@ -80,8 +80,9 @@ target\release\victory.exe get-fsr
 target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --res 1440 --dlss performance --framegen 2 --fg-type fsr
 ```
 
-**More on screen on an RTX 20 or 30** (AMD FSR 3 frame generation, with DLSS
-doing the upscaling; 53 shown here):
+**Frame generation on any card: RTX 20 and 30, Radeon** (AMD FSR 3 makes
+the frames in between, DLSS does the upscaling on an RTX card; 72 shown here
+on the Series S profile). No mod is needed for it:
 
 ```powershell
 target\release\victory.exe get-dlss     # once: NVIDIA's DLSS files, from NVIDIA's GitHub
@@ -89,8 +90,16 @@ target\release\victory.exe get-fsr      # once: AMD's FSR 3 files, from AMD's Gi
 target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --dlss quality --framegen 2 --fg-type fsr
 ```
 
-On an RTX 40 or 50, `--framegen 2` (or more, on an RTX 50) uses DLSS frame
-generation instead; that was not measured here.
+Without DLSS (a Radeon, or `get-dlss` not run) leave `--dlss quality` out;
+frame generation on a Radeon RX 6600 is reported running
+([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)), not measured
+here.
+
+On an RTX 40 or 50, `--framegen 2` (or more, on an RTX 50) uses NVIDIA's own
+DLSS frame generation instead; that was not measured here. NVIDIA's library
+turns it down on older cards: on the RTX 3090 Ti here it logs "Disabling
+DLSS-G since it is not supported on current hardware", and the layer uses
+FSR 3 (`--fg-type fsr` asks for FSR 3 on any card).
 
 **Up to 132 on screen on an RTX 20 or 30, with a mod.**
 [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) is someone else's
@@ -146,8 +155,10 @@ Other ways to run it:
 | `victory.exe play <exe> --series-s --set VICTORY_X=1` | add or override a switch |
 | `scripts\play-foxhound.ps1 -Exe <exe> -SeriesS` | the same from PowerShell, with a log file |
 
-**DLSS**, **DLSS frame generation** (RTX 40 and 50) and **AMD FSR 3 frame
-generation** (any card) come with the tree this is built on. Their files are
+**DLSS** (every RTX card), **AMD FSR 3 frame generation** (every RTX card
+and Radeon) and **DLSS frame generation** (RTX 40 and 50 by NVIDIA's rule;
+RTX 20 and 30 with the mod above) come with the tree this is built on. Their
+files are
 NVIDIA's and AMD's, under their licences, fetched from their own GitHub by
 `victory.exe get-dlss` and `get-fsr` and never part of this repository;
 [docs/dlss.md](docs/dlss.md) has the details.
@@ -230,12 +241,13 @@ cell at 17 to 19 frames a second.
   gets little light, and it brightens when the camera turns.
 - **Haze through windows.** Bright views through glass (the cell's window)
   are smeared; cause not found yet.
-- **Pictures on walls come and go, by setting.** The photo and the sheets
-  of paper on the cell's wall stayed in every grab of the runs at 2560x1440
-  (Series X, DLSS Performance, frame generation) and on the Series S profile
-  without DLSS; with DLSS Quality and frame generation on the Series S
-  profile they were gone in 4 grabs of 17. On the build before this one they
-  came and went at 2560x1440 too. Cause not found yet.
+- **Pictures on walls come and go in some runs.** The photo and the sheets
+  of paper on the cell's wall vanish for seconds at a time in about half the
+  runs at 2560x1440 (10 of 17 on the Series X profile since 28 November) and
+  in a few on the Series S profile (2 of 17); in the other runs they never
+  do (three runs grabbed fifteen times a second: there in all 4,097 grabs).
+  It is so before and after the merge of 29 November, with and without DLSS
+  and frame generation. Cause not found yet.
 - **Title cards tear with frame generation.** The opening's "NINE MONTHS AGO"
   is torn where the scene moves behind the letters, in grabs taken eleven
   times a second; without frame generation it is whole. The title paints
