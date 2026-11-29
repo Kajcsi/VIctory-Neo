@@ -1695,14 +1695,25 @@ pub(super) fn with_local_waves_any<R>(f: impl FnOnce() -> R) -> R {
 /// a wave-wide result as data for the whole console wave (a tile's maximum,
 /// say, with one wave per thread group) gets its half's result. It is used
 /// only for programs that do not translate otherwise.
+#[cfg(test)]
+pub(super) fn in_folded() -> bool {
+    FOLDED.get()
+}
+
 /// Lowers a folded program (`crate::fold`): one host wave is one console wave, so a mask
 /// written in a block every lane runs is a ballot of every console lane's bit, whatever
 /// lanes it holds outside EXEC ([`Lower::mask_dword`]).
 pub(super) fn with_folded<R>(f: impl FnOnce() -> R) -> R {
-    let was = FOLDED.replace(true);
-    let r = f();
-    FOLDED.set(was);
-    r
+    // (put back when `f` panics too: pipeline workers catch that and go on to other programs on
+    // this thread)
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FOLDED.set(self.0);
+        }
+    }
+    let _was = Reset(FOLDED.replace(true));
+    f()
 }
 
 pub(super) fn with_local_waves<R>(f: impl FnOnce() -> R) -> R {
@@ -14981,9 +14992,9 @@ impl<'a> Lower<'a> {
         e
     }
 
-    fn fill_phis(&mut self) -> Result<(), Stop> {
+    fn fill_mask_phis(&mut self) -> Result<(), Stop> {
         let p = self.x.p;
-        // Lane-mask joins first (what an edge brings may ask for more joins,
+        // Lane-mask joins (what an edge brings may ask for more joins,
         // of masks and of numbers): each edge's mask as the structure
         // tracked it, a constant or a scalar-built one included.
         let st = self.x.st;
@@ -15003,6 +15014,12 @@ impl<'a> Lower<'a> {
             }
             self.s.m.set_phi(v, incoming);
         }
+        Ok(())
+    }
+
+    fn fill_phis(&mut self) -> Result<(), Stop> {
+        let p = self.x.p;
+        self.fill_mask_phis()?;
         // A join that only another join reads is read wherever that one is. Left
         // unmarked, a value without a DXIL form coming into it became zero without a
         // word (the looked-up tint of the material resolve programs, whose size
@@ -15121,6 +15138,9 @@ impl<'a> Lower<'a> {
             }
             self.s.m.set_phi(v, incoming);
         }
+        // (a join of numbers one of which is a lane mask takes that mask's ballot, which may ask
+        // for lane-mask joins nothing else read)
+        self.fill_mask_phis()?;
         for (phi, incoming) in std::mem::take(&mut self.counters).into_values() {
             self.s.m.set_phi(phi, incoming);
         }
