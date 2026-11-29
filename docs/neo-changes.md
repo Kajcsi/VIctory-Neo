@@ -277,6 +277,33 @@ others have not been sent yet:
       budget the card ends at 7,264 MB with it and 7,268 without: the
       memory there is in blocks that are partly used, not in empty ones.
 
+18. **Why it stutters, measured** (29 November). Not a fix yet: what it is, the tools that
+    show it, and what helps today.
+    - Two lines in the log: `victory_gpu::long_frame` says, for every frame that took 1.6 times
+      the usual and 45 ms or more, what that one frame spent (copies of title memory, textures,
+      waiting for the card, copying back, the rest) with the frames before and after it; the
+      frame-times line now ends with how much one frame differs from the next on average.
+    - What they show, in the prologue's cell at 2560x1440 with DLSS Performance and FSR 3 frame
+      generation: frames are delivered unevenly. Standing still at the window one frame
+      differs from the next by 6.5 to 8.1 ms on average (median 30 to 33 ms, 99th percentile
+      52 to 67). Walking into the room and looking around, about 30 to 55 frames a minute take
+      over 50 ms, and a long frame is nearly two frames in one: about 10,400 draws where 5,000
+      to 6,200 is usual and 93 MB of title memory copied where 45 is, with a short frame (14 to
+      22 ms, few draws) often right behind it: 52, 18, 65, 18 ms. The mean rate holds at 31.
+    - What did not help (two runs each, same counts within their spread): the texture bytes
+      sent to the card held to 32 MB a frame, 14 threads for the copies in place of 8, two
+      frames in the line, a cap of 30 where the scene sustains 31, and two pacers of my own that
+      held the title's wait before each present to an even interval (not in the tree).
+    - **What helps: a cap the game can hold.** `--fps 30` at the window (it sustains 33
+      there): 1.5 ms from frame to frame, 95th percentile 35.9 ms, 99th 39.7. `--fps 28`: 1.1
+      ms there, and 3.0 to 4.1 ms looking around the room where uncapped it is 6.2 to 7.1, with
+      25 to 35 frames over 50 ms in place of 33 to 54. The cost is the rate: 28 rendered and 56
+      shown where uncapped runs 31 to 33 and 63 to 66. Uncapped the title is told to run at 60,
+      which it cannot; with a cap it is told the cap. A cap that follows what the scene holds
+      is the next step; the lumps themselves (the doubled draws and copies on a camera swing,
+      card waits of 25 to 29 ms in some frames, frames of 120 ms and more as a scene comes in)
+      are still there.
+
 **What else was measured** for speed on 28 November, method by method, with
 frame times: [docs/speed-methods.md](speed-methods.md). In short: on
 this PC the frame is no longer the card's (half the pixels to draw changes

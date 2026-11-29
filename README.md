@@ -302,6 +302,13 @@ cell at 17 to 19 frames a second.
   animation took 7.43 s at 36.9 frames a second, 7.33 s at 30, and 6.07 s at
   36.8 without the setting (measured on the build of the morning, at 37). `--fps 30` is the title's own rate. (Frames made
   by frame generation do not count.)
+- **Frames come unevenly without a cap.** Uncapped, one frame differs from
+  the next by 6.5 to 8 ms on average even standing still, and looking around
+  a room brings late frames with rushed ones behind them. Add `--fps 28` (or
+  a rate your scene holds: 30 where it sustains 33 or more) and the same
+  scene differs by 1.1 to 1.5 ms; the price is the rate, 28 rendered and 56
+  shown in place of 31 to 33 and 63 to 66. Measured, with what was tried and
+  did not help: [docs/neo-changes.md](docs/neo-changes.md), item 18.
 - **Frame generation adds latency** (about one rendered frame), as it does
   in any game, and its in-between frames can smear fast motion.
 - **Memory.** On this PC it takes 36 to 42 GB of RAM (44 to 46 GB at
