@@ -37,6 +37,7 @@ median, 31 to 32 at the 95th percentile, 35 to 36 at the 99th), and 40 with the 
 | Upstream's memory stack (texture slots given back, allocators trimmed, small buffers packed) | texture streaming budgets | 38.5 against 39.4; the process held as much memory (36 to 41 GB by run) |
 | A submission's askings holding only their own pages (upstream pull request 697) | lock splitting | 39.4 against 39.7 without |
 | Write-combined buffers with one copy on the card (upstream 481, `VICTORY_WC_BAR=1`) | | 39.4; the preparing thread 0.6 ms less |
+| FSR 3 frame generation in its asynchronous mode (the in-between frame made on FidelityFX's own queue and thread) | the library's own option | lost the card at the first frame of the scene, in two runs of two (Series X, 2560x1440, DLSS Performance); the two plain runs between them ran 32.9 and 33.0. The switch for it is out of the tree again |
 | Two frames in the line (`VICTORY_SUBMIT_FRAMES=2`) | render-ahead queues | +0.4 once, nothing at the shipped settings; one more frame of delay |
 | More submissions joined into one | draw-call batching | nothing, and the dark patch on the cell's wall in 3 runs of 5 |
 | Asking the write tracker ahead, or on a helper thread; lock-free last-write stamps; barrier waits left out; the preparing thread on a core of its own; a shorter wait on the tracker's lock | | -1.2 to +0.5, none kept |

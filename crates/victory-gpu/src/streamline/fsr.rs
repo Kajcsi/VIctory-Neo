@@ -663,10 +663,11 @@ pub(crate) fn before_present(
         frame_generation_callback: Some(generate),
         frame_generation_callback_user: (&raw mut **context).cast(),
         frame_generation_enabled: on,
-        // `VICTORY_FSR_ASYNC=1` (a test, off by default; `VICTORY_AB` can flip it in a
-        // diagnostics build): the in-between frame is made on FidelityFX's own queue and
-        // thread, beside the title's work, where it is otherwise made inside the present.
-        allow_async_workloads: on && crate::asked_for!("VICTORY_FSR_ASYNC"),
+        // (Not FidelityFX's asynchronous mode, where the in-between frame is made on its
+        // own queue and thread: tried on 28 November behind a switch, it lost the card at
+        // the first frame of the scene in two runs of two, "the application made a call
+        // that is invalid" on an RTX 3090 Ti. The frame stays in the present.)
+        allow_async_workloads: false,
         hudless_color: match (&hudless, on) {
             (Some((texture, state)), true) => Resource::texture(texture, *state),
             _ => Resource::NONE,
