@@ -362,6 +362,42 @@ others have not been sent yet:
     samples and 9,500 textures waiting before; room in all 53 and 700
     waiting after, with the cell's wall textures back.
 
+13. **Upstream's main of 29 November is in** (`f9dfb76f`, 388 commits past
+    the base before: faces that showed only eyes and teeth, the trees' culling
+    on NVIDIA cards, the title's own temporal pass as an option, a
+    mouse-and-keyboard bindings file, and much more; that tree's README has
+    them). Where Neo goes another way than that tree:
+    - **No compute program of the title is refused on an NVIDIA card.**
+      Upstream's main refuses 38 of them there since two stricter rules in
+      its translator (its pull request 43, a proof for writes to a wave's
+      shared memory, and a rule that keeps a skip around any loop): the
+      reflections' ray prepass, the temporal resolves, the particles'
+      updates, the shadows' classification. Merged as it was, rooms and
+      title cards came out white here, and with the worst of it mended the
+      sun still did not reach characters (the cell's window: no light on
+      the hair and the shoulder). Neo takes both rules back out and carries
+      aventureroestelar-source's open
+      [pull request 1504](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/1504)
+      (the shader part: wave64 programs folded exactly onto 32-lane cards),
+      with which 17 of those programs have an exact form where they had an
+      approximate one. A full preload leaves no shader untranslated (6
+      before the merge).
+    - **Neo's own placement of threads stays, upstream's is off**
+      (`VICTORY_CACHE_CORES=0`, `VICTORY_SUBMIT_CORE=0`). Together they
+      stalled on a Ryzen 9 9950X3D: 31.9 frames a second with frames of up
+      to 2.2 s, and upstream's alone 8.1, where Neo's alone ran 34.9.
+    - The fix of item 12 is in this tree's shape (its sweep also has a
+      flush on F7 and F8).
+    - Upstream leaves the reflections' miss program out for opaque and
+      transparent surfaces; that is kept here (`VICTORY_RAYMISS_KEEP=1` runs
+      it, and Neo's stand-in after it, as before the merge: 32.2 and 33.1
+      frames a second in the cell where it runs 33.5 without).
+    The prologue's cell at 2560x1440 with frame generation: 33.5 frames a
+    second in two runs (33.0 and 33.1 before), frames of 29.4 ms at the
+    median and 41.5 at the 99th percentile (30.0 and 44 to 45). Over the
+    opening and the cell its frames match the build before's as closely as
+    two runs of that build match each other.
+
 **What else was measured** for speed on 28 November, method by method, with
 frame times: [docs/speed-methods.md](docs/speed-methods.md). In short: on
 this PC the frame is no longer the card's (half the pixels to draw changes
