@@ -50,12 +50,12 @@ pub(crate) fn counts() -> (u64, u64) {
 const KEYED: [&str; 32] = [
     "VICTORY_WAVE_WIDE",
     "VICTORY_WAVE_FOLDED",
+    "VICTORY_WAVE_FOLDED_ONLY",
+    "VICTORY_WAVE_FOLDED_SKIP",
     "VICTORY_WATER_VOLUME_PORTALS",
     "VICTORY_WAVE_DEEP_SKIPS",
     "VICTORY_WAVE_OWN_BITS",
     "VICTORY_WAVE_LOCAL",
-    "VICTORY_LDS_WRITE_ONLY_OK",
-    "VICTORY_LDS_LAST_RESORT",
     "VICTORY_F16_NEAREST",
     "VICTORY_FILTER_3D",
     "VICTORY_HELPER_OWN",
@@ -621,6 +621,8 @@ mod tests {
         // of (`host_settings` holds what it learns of it), where its tools are,
         // and its tests'.
         const NOT_TRANSLATION: &[&str] = &[
+            // (what the folded form prints of a program: no part of it)
+            "VICTORY_FOLD_DUMP",
             "VICTORY_WAVE_WHY",
             "VICTORY_DESC_WHY",
             "VICTORY_EMIT_DUMP",
