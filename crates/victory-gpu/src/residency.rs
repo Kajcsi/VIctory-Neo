@@ -119,6 +119,8 @@ pub(crate) fn refresh() {
     if pressure != was {
         PRESSURED.store(pressure, Ordering::Relaxed);
         if pressure {
+            // (One look at both: each is a call to Windows or DXGI.)
+            let (private, shared) = where_memory_is();
             tracing::warn!(
                 pid = std::process::id(),
                 frame = crate::frame::current(),
@@ -128,8 +130,8 @@ pub(crate) fn refresh() {
                 texture_staging_mib = crate::texture::live_staging_bytes() >> 20,
                 spare_scratch_mib = crate::host::ALIVE[4].load(Ordering::Relaxed) >> 20,
                 game_filled_gpu_texture_mib = crate::resource::KINDS[1].load(Ordering::Relaxed) >> 20,
-                process_private_mib = where_memory_is().0 >> 20,
-                card_shared_in_use_mib = where_memory_is().1 >> 20,
+                process_private_mib = private >> 20,
+                card_shared_in_use_mib = shared >> 20,
                 "host memory pressure: limiting texture prefetch and idle upload storage"
             );
         } else {
@@ -423,6 +425,7 @@ mod trim {
             let ok = unsafe { K32EmptyWorkingSet(GetCurrentProcess()) } != 0;
             let took = began.elapsed().as_millis();
             let free = super::physical_free();
+            let (private, shared) = super::where_memory_is();
             let gave = free.saturating_sub(physical);
             let why = match (short, large) {
                 (Some(line), _) => {
@@ -441,8 +444,8 @@ mod trim {
                 working_set() / MIB,
                 free / MIB,
                 if ok { "" } else { "; Windows refused" },
-                super::where_memory_is().0 / MIB,
-                super::where_memory_is().1 / MIB
+                private / MIB,
+                shared / MIB
             );
             LAST[1].store(gave, Ordering::Relaxed);
             LAST[0].store(crate::host::coarse_ms().max(1), Ordering::Relaxed);
