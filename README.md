@@ -321,7 +321,12 @@ the hand-back frees memory and not commit.
   with more textures loaded. On an RX 6600 the same settings gave 16 to 18
   frames a second in chapter 1 (ItzAdoman's measurement; no card of 8 GB
   here). Textures still wait on such a card, and frame generation takes
-  1.5 to 2 GB of it: leave it off first. Cards with 16 GB kept room in the
+  1.5 to 2 GB of it: leave it off first. Two lines of the title's own
+  `settings.xml` helped further on that RX 6600 (the launcher does not
+  touch that file; they are yours to set): `texLodScale_Global`,
+  `_Buildings`, `_Objects` and `_HD` from 1.5 to 2.0 (about half the memory
+  for each texture, far fewer white faces and grey trees) and
+  `maxTexUpgradesPerFrame` from 5 to 10 (textures arrive sooner). Cards with 16 GB kept room in the
   reports that came after the fix of 29 November (below); 10 and 12 GB are
   not measured here.
 - **A dark patch on a wall, in some runs.** In about one run in eight (on
