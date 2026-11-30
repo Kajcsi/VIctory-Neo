@@ -1125,6 +1125,7 @@ pub(crate) static CUT_BUFFERS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2]
 /// `Host::upload_buffer` or `Host::shared_buffer_now` would have made.
 /// `None`: not pooled (switched off, or larger than [`BUFFER_MOST`]) or the
 /// host refused; the caller makes an allocation of its own then.
+#[track_caller]
 pub(crate) fn cpu_buffer(device: &ID3D12Device, kind: CpuBuffer, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
     if !buffers_on() {
         return None;
@@ -1159,6 +1160,10 @@ pub(crate) fn cpu_buffer(device: &ID3D12Device, kind: CpuBuffer, size: u64) -> O
             return None;
         }
         let heap = heap?;
+        crate::census::heap(&desc, Some(&heap), match kind {
+            CpuBuffer::Upload => "pool block of upload buffers",
+            CpuBuffer::Shared => "pool block of shared buffers",
+        });
         let waited = crate::host::resident(device, &heap).and_then(|()| match kind {
             CpuBuffer::Upload => Ok(()),
             CpuBuffer::Shared => crate::host::mapped(device),
@@ -1204,6 +1209,10 @@ pub(crate) fn cpu_buffer(device: &ID3D12Device, kind: CpuBuffer, size: u64) -> O
     }
     give_back_to(&made, piece, 0, pool);
     CUT_BUFFERS[kind as usize].fetch_add(1, Ordering::Relaxed);
+    crate::census::piece(&made, size, match kind {
+        CpuBuffer::Upload => "upload piece",
+        CpuBuffer::Shared => "shared piece",
+    });
     #[cfg(feature = "diagnostics")]
     crate::book::made(&made, || match kind {
         CpuBuffer::Upload => "an upload buffer in a block".into(),

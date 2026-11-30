@@ -10432,6 +10432,7 @@ impl Host {
     /// A buffer in the upload heap, mapped for writing.
     /// A buffer of `size` bytes the card writes and we read (a read back),
     /// in the state copies into it need.
+    #[track_caller]
     pub(crate) fn read_back_buffer(&self, size: u64) -> Option<ID3D12Resource> {
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_READBACK,
@@ -10462,6 +10463,7 @@ impl Host {
                 &mut buffer,
             )
         };
+        crate::census::resource(&self.device, &heap, &desc, buffer.as_ref(), "read-back buffer");
         match made {
             Ok(()) => buffer,
             Err(e) => {
@@ -10471,6 +10473,7 @@ impl Host {
         }
     }
 
+    #[track_caller]
     pub(crate) fn upload_buffer(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         // (cut from a block, if it is small enough: `crate::pool::cpu_buffer`)
         if let Some(cut) = crate::pool::cpu_buffer(&self.device, crate::pool::CpuBuffer::Upload, size) {
@@ -10480,6 +10483,7 @@ impl Host {
     }
 
     /// [`Host::upload_buffer`] as an allocation of its own.
+    #[track_caller]
     pub(crate) fn upload_buffer_own(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         MADE[0].fetch_add(1, Ordering::Relaxed);
         MADE[1].fetch_add(size, Ordering::Relaxed);
@@ -10519,6 +10523,7 @@ impl Host {
                     b.Map(0, None, Some(&mut data))
                 })
         };
+        crate::census::resource(&self.device, &heap, &desc, buffer.as_ref(), "write-back upload buffer");
         #[cfg(feature = "diagnostics")]
         if made.is_ok()
             && let Some(b) = &buffer
@@ -10544,6 +10549,7 @@ impl Host {
     /// Does not trigger [`crate::residency::allocation_error`] on failure so
     /// callers can cleanly fall back to [`Host::upload_buffer`] without pausing
     /// staging uploads globally.
+    #[track_caller]
     pub(crate) fn writeback_upload_buffer(&self, size: u64) -> windows::core::Result<(ID3D12Resource, *mut u8)> {
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_CUSTOM,
@@ -10584,6 +10590,7 @@ impl Host {
                     b.Map(0, None, Some(&mut data))
                 })
         };
+        crate::census::resource(&self.device, &heap, &desc, buffer.as_ref(), "upload buffer (own)");
         #[cfg(feature = "diagnostics")]
         if made.is_ok()
             && let Some(b) = &buffer
@@ -12163,6 +12170,7 @@ impl Host {
     /// it is fast too) and shaders read and write: for host copies of title
     /// memory that shaders write, which upload memory cannot be. Starts in
     /// the common state (buffers move out of it implicitly).
+    #[track_caller]
     pub(crate) fn shared_buffer(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         // (one made ahead, if it is of that size and one is in store: `crate::ahead`)
         if size == crate::ahead::SIZE
@@ -12174,6 +12182,7 @@ impl Host {
     }
 
     /// [`Host::shared_buffer`], made now.
+    #[track_caller]
     pub(crate) fn shared_buffer_now(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         // (cut from a block, if it is small enough: `crate::pool::cpu_buffer`)
         if let Some(cut) = crate::pool::cpu_buffer(&self.device, crate::pool::CpuBuffer::Shared, size) {
@@ -12183,6 +12192,7 @@ impl Host {
     }
 
     /// [`Host::shared_buffer_now`] as an allocation of its own.
+    #[track_caller]
     pub(crate) fn shared_buffer_own(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         MADE[2].fetch_add(1, Ordering::Relaxed);
         MADE[3].fetch_add(size, Ordering::Relaxed);
@@ -12226,6 +12236,7 @@ impl Host {
                     b.Map(0, None, Some(&mut data))
                 })
         };
+        crate::census::resource(&self.device, &heap, &desc, buffer.as_ref(), "shared buffer (own)");
         #[cfg(feature = "diagnostics")]
         if made.is_ok()
             && let Some(b) = &buffer
@@ -12267,6 +12278,7 @@ impl Host {
     /// A buffer in the card's own memory that the CPU maps, shaders read and
     /// (with `written`) may write. The CPU should only write it: a read of the
     /// mapping crosses the bus a few bytes at a time.
+    #[track_caller]
     pub(crate) fn mapped_card_buffer(&self, size: u64, written: bool) -> Option<(ID3D12Resource, *mut u8)> {
         if !self.mapped_card_memory() {
             return None;
@@ -12315,6 +12327,7 @@ impl Host {
                     b.Map(0, None, Some(&mut data))
                 })
         };
+        crate::census::resource(&self.device, &heap, &desc, buffer.as_ref(), "mapped card buffer");
         match made {
             Ok(()) => Some((buffer?, data.cast())),
             Err(e) => {
@@ -12326,6 +12339,7 @@ impl Host {
 
     /// A device-local buffer shaders may write (unordered access) and indirect
     /// execution may read, starting in the common state.
+    #[track_caller]
     pub(crate) fn uav_buffer(&self, size: u64) -> Option<ID3D12Resource> {
         MADE[4].fetch_add(1, Ordering::Relaxed);
         MADE[5].fetch_add(size, Ordering::Relaxed);
@@ -12359,6 +12373,7 @@ impl Host {
                 &mut buffer,
             )
         };
+        crate::census::resource(&self.device, &heap, &desc, buffer.as_ref(), "unordered-access buffer");
         #[cfg(feature = "diagnostics")]
         if let Some(b) = &buffer {
             crate::book::made(b, || "an unordered access buffer".into());
