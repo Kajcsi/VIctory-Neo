@@ -223,17 +223,18 @@ pub(crate) fn prefetch_limit(bytes: u64, pressure: bool, critical: bool, limited
     }
 }
 
-/// Low-memory mode (experimental): the process's cold memory is handed back to Windows when
-/// the PC runs short of memory, and for the process's size.
+/// The process's cold memory is handed back to Windows when the PC runs short of memory, and
+/// for the process's size.
 ///
-/// **Off unless asked for, or the PC has little memory.** `VICTORY_LOW_MEMORY=1` (`victory
-/// play --low-memory`) turns it on, `0` (`--keep-memory`) off; left unset it is on where less
-/// than 48 GiB is installed ([`ENOUGH`]) and off above. The process holds up to 40 GB: a PC
-/// with 64 GB has room for that, and there it changes nothing unless asked. Stand-ins for PCs
+/// **On unless turned off**, on every PC: `VICTORY_LOW_MEMORY=0` (`victory play
+/// --keep-memory`) turns it off. For a day (30 November 2026) it was on by itself only where
+/// less than 48 GiB was installed. That was taken back: the session that stood still for
+/// 16.8 s (below) was on a PC of 64 GB with other programs open, so what counts is the memory
+/// free at the time, which the lines below go by, not the memory installed. Stand-ins for PCs
 /// with 32 and 16 GB needed it to get through the world's load at all (free memory at 263 and
-/// 144 MB). It is experimental because of what it can do to the display driver ([`quiet`]
-/// below). A line given outright (`VICTORY_TRIM_MB`, `VICTORY_TRIM_SET_MB`) is an ask of its
-/// own, whatever the mode; `VICTORY_TRIM=0` turns everything off.
+/// 144 MB). What it can do to the display driver, and what is done about that, is in
+/// [`quiet`] below. A line given outright (`VICTORY_TRIM_MB`, `VICTORY_TRIM_SET_MB`) is an
+/// ask of its own, also with it off; `VICTORY_TRIM=0` turns everything off.
 ///
 /// When the PC runs short: below `VICTORY_TRIM_MB` MB free, or unless that is given below a
 /// tenth of the PC's memory, 3 GiB at least and 8 GiB at most.
@@ -256,7 +257,7 @@ pub(crate) fn prefetch_limit(bytes: u64, pressure: bool, critical: bool, limited
 /// It is done again no sooner than half a minute later, and two minutes later when the last
 /// one gave back less than 512 MB (the memory is then held by others, or in use).
 ///
-/// **For its size too** (`VICTORY_TRIM_SET_MB`; `auto` in low-memory mode): whenever the
+/// **For its size too** (`VICTORY_TRIM_SET_MB`; `auto` unless turned off): whenever the
 /// process holds more than that in memory, whatever the PC has free, and then no sooner than
 /// two minutes after the last time. `auto` is two fifths of the PC's memory, 6 GiB at least
 /// and 20 at most. With the whole working set emptied every 30 s
@@ -308,23 +309,14 @@ mod trim {
         }
     }
 
-    /// A PC with less memory installed than this is in low-memory mode unless told otherwise:
-    /// the process holds up to 40 GB.
-    pub(super) const ENOUGH: u64 = 48 * GIB;
-
-    /// Whether low-memory mode is on, on a PC of `total` bytes: `1` on, `0` off, anything
-    /// else by the memory installed.
-    pub(super) fn low_memory(total: u64, spec: Option<&str>) -> bool {
-        match spec.map(str::trim) {
-            Some("1") => true,
-            Some("0") => false,
-            _ => total < ENOUGH,
-        }
+    /// Whether the hand-backs are on (`VICTORY_LOW_MEMORY`): unless it is `0`.
+    pub(super) fn handing_back(spec: Option<&str>) -> bool {
+        spec.map(str::trim) != Some("0")
     }
 
     /// The two lines of a PC of `total` bytes: free memory under which, and the process's
-    /// size over which. `on`: low-memory mode; `mb` and `set`: lines given outright, which
-    /// hold whatever the mode; `off`: nothing at all.
+    /// size over which. `on`: the hand-backs are on ([`handing_back`]); `mb` and `set`:
+    /// lines given outright, which hold with them off too; `off`: nothing at all.
     pub(super) fn lines(total: u64, on: bool, off: bool, mb: Option<u64>, set: Option<&str>) -> (Option<u64>, Option<u64>) {
         let short = if on || mb.is_some() { line(total, off, mb) } else { None };
         let size = match set {
@@ -347,21 +339,15 @@ mod trim {
                 std::env::var("VICTORY_LOW_MEMORY").ok(),
             )
         });
-        let on = low_memory(total, low.as_deref());
+        let on = handing_back(low.as_deref());
         let lines = lines(total, on, *off, *mb, set.as_deref());
         if total != 0 && !SAID.swap(true, Ordering::Relaxed) {
             tracing::info!(
                 target: "victory_gpu::memory",
-                "low-memory mode (experimental; victory play --low-memory, --keep-memory) is {}: the PC has {} MB installed, {}; \
-                 the process's untouched memory is handed back {}",
+                "handing the process's untouched memory back to Windows is {} ({}; the PC has {} MB installed): it is handed back {}",
                 if on { "on" } else { "off" },
+                if on { "the default; victory play --keep-memory turns it off" } else { "turned off: --keep-memory or VICTORY_LOW_MEMORY=0" },
                 total / MIB,
-                match low.as_deref().map(str::trim) {
-                    Some("1") => "and it was asked for",
-                    Some("0") => "and it was turned off",
-                    _ if on => "less than the 48 GiB the game is given room in",
-                    _ => "enough for what the game holds",
-                },
                 match lines {
                     (None, None) => "never".to_owned(),
                     (short, size) => format!(
@@ -423,7 +409,7 @@ mod trim {
                     format!("the PC ran short of memory ({} MB free, under the line of {} MB)", physical / MIB, line / MIB)
                 }
                 (None, Some(line)) => {
-                    format!("the process held {} MB, over the line of {} MB (low-memory mode; play --keep-memory: left with it)", set / MIB, line / MIB)
+                    format!("the process held {} MB, over the line of {} MB (play --keep-memory: left with it)", set / MIB, line / MIB)
                 }
                 (None, None) => String::new(),
             };
@@ -685,15 +671,14 @@ mod tests {
         assert_eq!(set_line(8 * GIB, false, Some("auto")), Some(6 * GIB));
         assert_eq!(set_line(64 * GIB, false, Some(" 24000 ")), Some(24_000 * MIB));
         assert_eq!(set_line(64 * GIB, true, Some("auto")), None);
-        // Low-memory mode: by the memory installed unless told, and what it turns on.
-        use super::trim::{ENOUGH, lines, low_memory};
-        assert!(low_memory(16 * GIB, None) && low_memory(32 * GIB, None) && low_memory(ENOUGH - 1, None));
-        assert!(!low_memory(ENOUGH, None) && !low_memory(64 * GIB, None) && !low_memory(64 * GIB, Some("auto")));
-        assert!(low_memory(64 * GIB, Some("1")) && !low_memory(16 * GIB, Some(" 0 ")));
+        // On unless turned off, whatever the PC has installed; and what that turns on.
+        use super::trim::{handing_back, lines};
+        assert!(handing_back(None) && handing_back(Some("1")) && handing_back(Some("auto")) && handing_back(Some("")));
+        assert!(!handing_back(Some("0")) && !handing_back(Some(" 0 ")));
         assert_eq!(lines(64 * GIB, false, false, None, None), (None, None));
         assert_eq!(lines(64 * GIB, true, false, None, None), (Some(64 * GIB / 10), Some(20 * GIB)));
         assert_eq!(lines(16 * GIB, true, false, None, None), (Some(3 * GIB), Some(16 * GIB / 5 * 2)));
-        // A line given outright holds with the mode off; nothing does with everything off.
+        // A line given outright holds with them off; nothing does with everything off.
         assert_eq!(lines(64 * GIB, false, false, Some(20_000), None), (Some(20_000 * MIB), None));
         assert_eq!(lines(64 * GIB, false, false, None, Some("auto")), (None, Some(20 * GIB)));
         assert_eq!(lines(16 * GIB, true, true, Some(20_000), Some("auto")), (None, None));

@@ -251,16 +251,14 @@ pub(crate) struct Play {
     /// still caps it. Title build 1.0.2.1.
     #[arg(long)]
     smooth: bool,
-    /// Experimental, for a PC short of memory (`VICTORY_LOW_MEMORY=1`): the part of the
-    /// game's memory it does not touch is handed back to Windows when the PC runs short
-    /// and whenever the game holds more than two fifths of the PC's memory (20 GB at most):
-    /// 6 to 16 GB in memory where it was 40. On by itself where less than 48 GB is
-    /// installed; a PC with more has room for the game and is left alone unless this is
-    /// given. It waits while the display driver makes pipelines.
+    /// (The default now; still taken.)
     #[arg(long, conflicts_with = "keep_memory")]
     low_memory: bool,
-    /// Never hand the game's memory back, on a PC with little memory either
-    /// (`VICTORY_LOW_MEMORY=0`).
+    /// Leave the game's memory with it (`VICTORY_LOW_MEMORY=0`). Without this, the part of
+    /// the game's memory it does not touch is handed back to Windows when the PC runs
+    /// short and whenever the game holds more than two fifths of the PC's memory (20 GB at
+    /// most): 6 to 16 GB in memory where it was 40. It waits while the display driver
+    /// makes pipelines.
     #[arg(long)]
     keep_memory: bool,
     /// The graphics card's own memory in MB, for the settings a card with little of it
@@ -537,7 +535,7 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     if o.smooth {
         s.insert("VICTORY_PACE".to_owned(), "1".to_owned());
     }
-    // (Neither: by the memory installed, which the layer reads.)
+    // (Neither: handed back, the layer's default.)
     if o.low_memory {
         s.insert("VICTORY_LOW_MEMORY".to_owned(), "1".to_owned());
     } else if o.keep_memory {
