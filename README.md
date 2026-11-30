@@ -24,7 +24,7 @@ change in the game, and keeps what holds.
 | **Speed** | On an RTX 3090 Ti with a Ryzen 9 9950X3D: **33 to 34** frames a second rendered and **66 to 68** shown at 2560x1440; **38 to 39** at 1920x1080 on the Series S profile. [The table](#frame-rates) has the scenes. |
 | **Picture** | Characters, hair, clothes, textures, sky, sun and shadows are drawn. Mirrors reflect. On an NVIDIA card no shader of the title is left untranslated. |
 | **Light** | The title's own ray tracing does not run fast enough yet. An estimate stands in for bounce light and reflections: rooms are lit, reflections are blurry. |
-| **Upscaling and frames** | DLSS upscaling and frame generation on every RTX card (20, 30, 40, 50). The frames in between are made by AMD FSR 3, built in: it is what the numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. Not on Radeon or Arc yet: here FSR 3 frame generation runs only together with DLSS. [Quick start](#quick-start) has the commands. |
+| **Upscaling and frames** | DLSS upscaling and frame generation on every RTX card (20, 30, 40, 50). The frames in between are made by AMD FSR 3, built in: it is what the numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. For cards without DLSS (Radeon, Arc, GTX), `--fsr <mode>` puts AMD's own upscaler in DLSS's place and FSR 3 frame generation runs on it: experimental, and measured here with DLSS left out on the RTX card, not on a Radeon yet. [Quick start](#quick-start) has the commands. |
 | **Input** | A controller, or keyboard and mouse: the mouse aims the camera directly (no stick in between), a PC key layout, and the game's prompts show the keys you press. |
 | **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention) and an SSD. **A card with 8 GB works** on the Series S profile (measured by the owners of an RTX 4060 Ti and a Radeon RX 6600). **32 GB of RAM runs the heaviest settings at full speed; 16 GB runs the Series S profile** if the page file is large enough (both on stand-ins). [What it needs](#what-it-needs) has the numbers. |
 | **Memory** | Once a scene has loaded the game holds **6 to 16 GB** in memory where it held 40 (about 11 GB of it is the title's own, as on the console): what it does not touch is handed back to Windows, by its size and at once when the PC runs short. On by default on every PC; `--keep-memory` turns it off. All of it goes back the moment the game closes. [docs/memory.md](docs/memory.md). |
@@ -74,10 +74,24 @@ target\release\victory.exe get-fsr      # once: AMD's FSR 3 files, from AMD's Gi
 target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --dlss quality --framegen 2 --fg-type fsr
 ```
 
-It runs only together with DLSS. Without DLSS (`--dlss off`, a Radeon, an
-Arc) `--framegen` is taken and does nothing yet: a run here with
-`--framegen 2 --fg-type fsr` and no DLSS showed its 38.9 rendered frames and
-no others.
+**Frame generation without DLSS: Radeon, Arc, GTX** (experimental, 30
+November). FSR 3 frame generation needs an upscaler that hands it the scene's
+depth and motion. `--fsr <mode>` puts AMD's own upscaler (FSR, from the same
+FidelityFX files) in DLSS's place, on any card:
+
+```powershell
+target\release\victory.exe get-fsr      # once: AMD's files, from AMD's GitHub (about 85 MB)
+target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --fsr quality --framegen 2
+```
+
+Measured here on the RTX 3090 Ti with DLSS left out, as a stand-in for a card
+that has none: 36.5 rendered and 73 shown on the Series S profile (37.0 and
+74 with DLSS), and 34.3 and 68.6 at 2560x1440 from a 1280x720 scene
+(`--res 1440 --fsr performance`; 33.2 with DLSS). The screenshots in the cell
+differ from the DLSS run's by less than two DLSS runs differ from each other.
+**It has not run on a Radeon or an Arc yet**: a report from one is welcome
+([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)). Without
+`--fsr` and without DLSS, `--framegen` is taken and does nothing, as before.
 
 On an RTX 40 or 50, `--framegen 2` (or more, on an RTX 50) uses NVIDIA's own
 DLSS frame generation instead; that was not measured here. NVIDIA's library
@@ -136,6 +150,7 @@ Other ways to run it:
 |---|---|
 | `victory.exe play <exe>` | Series X profile at 2560x1440: sharper, slower (23 here on the build of 27 November) |
 | `victory.exe play <exe> --res 1440 --dlss performance --framegen 2 --fg-type fsr` | Series X at 2560x1440 from a 1280x720 scene, with frame generation (33 to 34 rendered, 66 to 68 shown here) |
+| `victory.exe play <exe> --series-s --fsr quality --framegen 2` | experimental, for cards without DLSS: AMD's own upscaler with FSR 3 frame generation (36.5 rendered, 73 shown here with DLSS left out) |
 | `victory.exe play <exe> --series-s --s-1440 --dlss performance` | experimental: the Series S profile with a 2560x1440 picture (38 here, 34 and 68 with frame generation). Only with DLSS Performance: another scene size stops the title at its start |
 | `victory.exe play <exe> --res 1080to1440` | Series X, scene at 1920x1080 (26 here) |
 | `victory.exe play <exe> --series-s --fps 30` | the title's own frame rate |
@@ -145,8 +160,8 @@ Other ways to run it:
 | `victory.exe play <exe> --series-s --set VICTORY_X=1` | add or override a switch |
 | `scripts\play-foxhound.ps1 -Exe <exe> -SeriesS` | the same from PowerShell, with a log file |
 
-**DLSS** (every RTX card), **AMD FSR 3 frame generation** (every RTX card:
-it runs only together with DLSS) and **DLSS frame generation** (RTX 40 and
+**DLSS** (every RTX card), **AMD FSR 3 frame generation** (every RTX card
+with DLSS; without DLSS on AMD's own upscaler, `--fsr`) and **DLSS frame generation** (RTX 40 and
 50 by NVIDIA's rule; RTX 20 and 30 with the mod above) come with the tree
 this is built on. Their files are
 NVIDIA's and AMD's, under their licences, fetched from their own GitHub by
@@ -498,6 +513,14 @@ people's:
   Radeon RX 6600; ItzAdoman also found, switch by switch, the settings that
   cards of 8 GB now start with
   ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)).
+- **AwkGrep256**, whose host FidelityFX upscaler and FSR 4 frame generation
+  in that tree
+  ([c2717306](https://github.com/trustno1-coder/VIctory-NVIDIA/commit/c2717306aae8a726db960ed869c55819ba6c492b),
+  after **Marvisak**'s pull request 2751 there) is what `--fsr` and
+  `--fg-type fsr4` run on, and **caiocpl**, whose
+  [victory-low-end](https://github.com/caiocpl/victory-low-end) showed FSR 3
+  frame generation on AMD's own upscaler on a Radeon RX 7600 (it names DexNom
+  and beloooo for its part): the reason `--fsr` was tried here.
 - And everyone those name: avatarmanz, DexNom, Belobug, Vice-Tay and more.
   Their READMEs are kept here: [VIctory on NVIDIA](docs/README-nvidia.md),
   [foxhound](docs/README-foxhound.md), [fxceless](docs/README-fxceless.md),

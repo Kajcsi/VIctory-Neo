@@ -397,7 +397,10 @@ pub fn init(asked: &Asked) -> Available {
     // Series S, with its own FidelityFX upscaler running beside our frame generation, the title
     // stopped on a check (0x80000003 at +0x2219650) seconds into the start (2026-11-27: muted
     // runs here, issues #272, #308 and #331; with DLSS on, both consoles ran).
-    let fsr_needs_dlss = asked.fsr_framegen && !available.dlss && !fsr::ml_requested();
+    // (Not with AMD's own upscaler asked for, `VICTORY_PC_FSR=1`: it serves the title's
+    // FidelityFX calls as DLSS does, and the run command makes frame generation ready once
+    // that upscaler has loaded, [`enable_host_framegen`].)
+    let fsr_needs_dlss = asked.fsr_framegen && !available.dlss && !fsr::ml_requested() && !fsr::pc_asked();
     if fsr_needs_dlss {
         tracing::warn!(
             "FSR 3 frame generation stays off: it needs DLSS for the upscaling, which is off, or this card or these files do not give; without it the title stops at the start"
@@ -500,6 +503,12 @@ fn notice_of(f: &Facts, dlss_live: bool, fsr_live: bool) -> Vec<String> {
         } else {
             "FRAME GEN: FSR 4 UNAVAILABLE (SEE THE LOG)"
         }.into());
+    } else if fsr_live && HOST_UPSCALER.load(Relaxed) {
+        lines.push("FRAME GEN: AMD FSR 3, 2X AT MOST".into());
+        lines.push("ON AMD FSR UPSCALING, NO DLSS NEEDED (EXPERIMENTAL)".into());
+    } else if f.fsr_asked && fsr::pc_asked() && f.no_dlss.is_some() {
+        lines.push("FRAME GEN OFF: AMD FSR FILES DID NOT LOAD".into());
+        lines.push("(SEE THE LOG, VICTORY GET-FSR FETCHES THEM)".into());
     } else if fsr_live {
         lines.push(if no_dlss_fg {
             "USING AMD FSR 3 FRAME GEN INSTEAD: 2X AT MOST".into()
@@ -884,10 +893,21 @@ pub fn fsr4_requested() -> bool {
 }
 
 /// Prepares the AMD presentation path after the host FidelityFX upscaler
-/// has been validated on the selected device.
-pub fn enable_host_fsr4(dir: &Path) -> bool {
-    fsr::ml_requested() && fsr::init(dir)
+/// has been validated on the selected device: FSR 4's frame generation
+/// where `VICTORY_FSR_FRAMEGEN=4` asks for it (upstream c2717306), else
+/// FSR 3's, which every card with the upscaler can run (VIctory-Neo; first
+/// shown on an RX 7600 by caiocpl/victory-low-end).
+pub fn enable_host_framegen(dir: &Path) -> bool {
+    fsr::asked_from_env() && fsr::init(dir)
 }
+
+/// AMD's own upscaler has taken the title's upscaling (`VICTORY_PC_FSR=1`, and it loaded).
+pub fn host_upscaler(on: bool) {
+    HOST_UPSCALER.store(on, Relaxed);
+}
+
+/// Whether AMD's own upscaler runs in DLSS's place ([`host_upscaler`]).
+static HOST_UPSCALER: AtomicBool = AtomicBool::new(false);
 
 pub fn serving() -> bool {
     PLAN.get().is_some_and(|p| p.dlss || p.framegen) || fsr::noting()

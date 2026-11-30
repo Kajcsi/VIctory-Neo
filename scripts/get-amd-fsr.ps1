@@ -4,9 +4,11 @@
 # %LOCALAPPDATA%\victory. They are AMD's, under AMD's licence (saved beside them: read it); this repository does
 # not carry them, so each person gets them from AMD directly. Each file is checked against the SHA-256 of the
 # copy this fork was tested with, and the game loads them only with AMD's valid signature.
+# -Upscaler: AMD's upscaler for PCs with them (about 55 MB more), which `victory play --fsr` puts in DLSS's place.
 param(
     [string]$Tag = 'v2.4.0',
-    [string]$To = ''
+    [string]$To = '',
+    [switch]$Upscaler
 )
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -16,6 +18,9 @@ $base = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-S
 $files = [ordered]@{
     'amd_fidelityfx_loader_dx12.dll'          = 'E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB'
     'amd_fidelityfx_framegeneration_dx12.dll' = 'E6843252F58B0341A0D80F6A20BC0D840643EE95BC48C22CAC08745344577BB6'
+}
+if ($Upscaler) {
+    $files['amd_fidelityfx_upscaler_dx12.dll'] = 'AAD4FCCCCB29084A655F9A4F9F613BD22C8C03FB4A0F8840148CC6543B4CCACE'
 }
 
 function Get-File([string]$Url, [string]$To) {
@@ -30,7 +35,9 @@ function Get-File([string]$Url, [string]$To) {
     $part
 }
 
-Write-Host "AMD FSR 3 frame generation (FidelityFX SDK $Tag), from github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK (about 30 MB):"
+$what = if ($Upscaler) { 'AMD FSR upscaling and FSR 3 frame generation' } else { 'AMD FSR 3 frame generation' }
+$size = if ($Upscaler) { 85 } else { 30 }
+Write-Host "$what (FidelityFX SDK $Tag), from github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK (about $size MB):"
 New-Item -ItemType Directory -Force $bin | Out-Null
 foreach ($name in $files.Keys) {
     $to = Join-Path $bin $name

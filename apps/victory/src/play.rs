@@ -16,6 +16,9 @@
 //! AMD's FSR 3 frame generation files are AMD's, likewise: on a card without
 //! DLSS Frame Generation (or with FSR 3 chosen in F1) the first start asks
 //! once whether to fetch them from AMD's own GitHub (`victory get-fsr`).
+//! With `--fsr <mode>` AMD's own upscaler takes DLSS's place (a third file
+//! of AMD's), and FSR 3 frame generation then runs without DLSS: for cards
+//! that have none.
 //!
 //! The one thing that goes beside the program: on a PC whose Direct3D 12 runs
 //! no shader model 6.6 (Windows 10's own stops at 6.5), Microsoft's newer
@@ -49,6 +52,10 @@ const FETCH_D3D12: &str = include_str!("../../../scripts/get-d3d12.ps1");
 
 /// The two AMD files FSR 3 frame generation loads.
 const FSR_FILES: [&str; 2] = ["amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll"];
+/// AMD's upscaler for PCs, which `--fsr` (and `--fg-type fsr4`) puts in DLSS's place.
+const FSR_UPSCALER: &str = "amd_fidelityfx_upscaler_dx12.dll";
+/// `--fsr`: off, or the scene's share of the picture, as DLSS's modes name it (native: all of it).
+const FSR_MODES: [&str; 6] = ["off", "native", "quality", "balanced", "performance", "ultraperformance"];
 
 /// The settings the title is started with (`scripts\play-foxhound.ps1` has
 /// the same, with what each is for).
@@ -231,6 +238,13 @@ pub(crate) struct Play {
     /// `fidelityfx` folder beside this program) and, on Series X, DLSS.
     #[arg(long, default_value = "auto", value_parser = FG_TYPES)]
     fg_type: String,
+    /// Experimental: AMD's own upscaler (FSR, from AMD's FidelityFX files) in place of
+    /// DLSS and of the title's upscaling, with the scene at this mode's share of the
+    /// picture (`VICTORY_PC_FSR=1`). It runs on any card, and AMD FSR 3 frame generation
+    /// (`--framegen 2`) then needs no DLSS: for Radeon, Arc and GTX cards. `--dlss` is
+    /// left out with it. `victory get-fsr` fetches AMD's files.
+    #[arg(long, default_value = "off", value_parser = FSR_MODES)]
+    fsr: String,
     /// Frames a second at most (30: the title's own rate; 1000: no cap).
     #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..=1000))]
     fps: u32,
@@ -358,14 +372,20 @@ fn has_fsr(dir: &Path) -> bool {
     FSR_FILES.iter().all(|f| dir.join(f).is_file())
 }
 
+/// The folder has AMD's upscaler too (`--fsr`).
+fn has_upscaler(dir: &Path) -> bool {
+    dir.join(FSR_UPSCALER).is_file()
+}
+
 /// The folder with AMD's FSR 3 files: the one `VICTORY_FIDELITYFX_DIR` names,
 /// where `get-fsr` puts them, or beside this program (a `fidelityfx` folder,
 /// a repository's `amd-sdk`, or the files themselves).
-fn fidelityfx_dir(here: &Path) -> Option<PathBuf> {
+/// `upscaler`: one that has AMD's upscaler as well.
+fn fidelityfx_dir(here: &Path, upscaler: bool) -> Option<PathBuf> {
     let named = std::env::var_os("VICTORY_FIDELITYFX_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
     let ours = amd_home().ok();
     let beside = [here.join("fidelityfx"), here.join("amd-sdk").join("FidelityFX").join("bin"), here.to_path_buf()];
-    named.into_iter().chain(ours).chain(beside).find(|d| has_fsr(d))
+    named.into_iter().chain(ours).chain(beside).find(|d| has_fsr(d) && (!upscaler || has_upscaler(d)))
 }
 
 /// The lines `NAME=value` of the menu's file.
@@ -449,7 +469,10 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
         }
     }
     let fg_type = saved("VICTORY_MENU_FG_TYPE").filter(|t| FG_TYPES.contains(t)).unwrap_or(&o.fg_type);
-    let pc_fsr = fg_type == "fsr4";
+    // AMD's own upscaler in DLSS's place: asked for (`--fsr`), or with FSR 4 (upstream).
+    let fsr4 = fg_type == "fsr4";
+    let fsr_mode = Some(o.fsr.as_str()).filter(|m| *m != "off").map(|m| if m == "native" { "dlaa" } else { m });
+    let pc_fsr = fsr4 || fsr_mode.is_some();
     let fps = saved("VICTORY_MENU_FPS")
         .and_then(|f| f.parse::<u32>().ok())
         .filter(|f| (1..=1000).contains(f))
@@ -470,7 +493,7 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     let (mut dlss_on, mut framegen_x) = (false, None);
     if pc_fsr {
         set("VICTORY_PC_FSR", "1");
-        set("VICTORY_DLSS_MODE", "quality");
+        set("VICTORY_DLSS_MODE", fsr_mode.unwrap_or("quality"));
     }
     if !pc_fsr && dlss != "off"
         && let Some(dir) = streamline
@@ -500,8 +523,8 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     // with AMD's files, the title stopped during the boot screens
     // (0x80000003 at +0x2219650, or exit code 3; #331, #459: --no-framegen-ready avoided it).
     let wants_fg = framegen || o.framegen_ready && !o.no_framegen_ready;
-    if (pc_fsr || dlss_on && fg_type != "dlss") && wants_fg {
-        set("VICTORY_FSR_FRAMEGEN", if pc_fsr { "4" } else { "1" });
+    if (pc_fsr || dlss_on) && fg_type != "dlss" && wants_fg {
+        set("VICTORY_FSR_FRAMEGEN", if fsr4 { "4" } else { "1" });
         if matches!(fg_type, "fsr" | "fsr4") {
             s.remove("VICTORY_FRAMEGEN");
         }
@@ -670,8 +693,9 @@ fn offer_dlss(picked: bool) {
     }
 }
 
-/// Runs the AMD fetcher: AMD's FSR 3 files from AMD's GitHub into `to`.
-fn fetch_fsr(to: &Path) -> Result<()> {
+/// Runs the AMD fetcher: AMD's FSR 3 files from AMD's GitHub into `to`;
+/// `upscaler`: AMD's upscaler with them (`--fsr`).
+fn fetch_fsr(to: &Path, upscaler: bool) -> Result<()> {
     std::fs::create_dir_all(to).with_context(|| format!("creating {}", to.display()))?;
     let script = to.join("get-amd-fsr.ps1");
     std::fs::write(&script, FETCH_FSR).with_context(|| format!("writing {}", script.display()))?;
@@ -680,11 +704,12 @@ fn fetch_fsr(to: &Path) -> Result<()> {
         .arg(&script)
         .arg("-To")
         .arg(to)
+        .args(upscaler.then_some("-Upscaler"))
         .status()
         .context("starting Windows PowerShell")?;
     let _ = std::fs::remove_file(&script);
     anyhow::ensure!(
-        status.success() && has_fsr(to),
+        status.success() && has_fsr(to) && (!upscaler || has_upscaler(to)),
         "AMD's files did not arrive (see above); the title runs without FSR 3 frame generation"
     );
     Ok(())
@@ -694,25 +719,32 @@ fn fetch_fsr(to: &Path) -> Result<()> {
 pub(crate) fn get_fsr() -> Result<()> {
     let to = amd_home()?;
     let _ = std::fs::remove_file(to.join("declined"));
-    fetch_fsr(&to)
+    fetch_fsr(&to, true)
 }
 
 /// Asks once, at a start that would use FSR 3 without AMD's files, whether to fetch them.
-fn offer_fsr(card: &str) {
+/// `upscaler`: AMD's upscaler is asked for (`--fsr`), and is fetched with them.
+fn offer_fsr(card: &str, upscaler: bool) {
     let Ok(to) = amd_home() else { return };
     let declined = to.join("declined");
     if declined.exists() || !std::io::stdin().is_terminal() {
-        println!("No AMD FSR 3 files: frame generation stays off on this card (`victory get-fsr` fetches them).");
+        if upscaler {
+            println!("No AMD upscaler file: the title's own upscaling runs, without frame generation (`victory get-fsr` fetches AMD's files).");
+        } else {
+            println!("No AMD FSR 3 files: frame generation stays off on this card (`victory get-fsr` fetches them).");
+        }
         return;
     }
-    if card.is_empty() {
+    if upscaler {
+        println!("AMD's own upscaler is chosen (--fsr), and AMD's files for it are not on this PC yet.");
+    } else if card.is_empty() {
         println!("FSR 3 frame generation is chosen, and AMD's files for it are not on this PC yet.");
     } else {
         println!("This card ({card}) has no DLSS frame generation (it needs an RTX 40 or later), but AMD's");
         println!("FSR 3 frame generation runs on it (2x). AMD's files for it are not on this PC yet.");
     }
     println!("They are AMD's own, under AMD's licence, and come from github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK");
-    println!("(about 30 MB, once).");
+    println!("(about {} MB, once).", if upscaler { 85 } else { 30 });
     print!("Download them now? [Y/n] ");
     let _ = std::io::stdout().flush();
     let mut answer = String::new();
@@ -721,7 +753,7 @@ fn offer_fsr(card: &str) {
         let _ = std::fs::create_dir_all(&to);
         let _ = std::fs::write(&declined, "asked once; `victory get-fsr` fetches them\r\n");
         println!("Not downloaded. `victory get-fsr` does it later; the title runs without frame generation.");
-    } else if let Err(e) = fetch_fsr(&to) {
+    } else if let Err(e) = fetch_fsr(&to, upscaler) {
         println!("{e:#}");
     }
 }
@@ -1056,14 +1088,16 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
     // FSR 3 made ready: AMD's files, asked for only where they would be used (FSR 3 chosen,
     // or a card without DLSS Frame Generation).
     if s.contains_key("VICTORY_FSR_FRAMEGEN") || uses_pc_fsr {
-        if !uses_pc_fsr && fidelityfx_dir(&here).is_none() {
+        if uses_pc_fsr && o.fsr != "off" && fidelityfx_dir(&here, true).is_none() {
+            offer_fsr("", true);
+        } else if !uses_pc_fsr && fidelityfx_dir(&here, false).is_none() {
             let chosen = s.get("VICTORY_MENU_FG_TYPE").is_some_and(|t| matches!(t.as_str(), "fsr" | "fsr4"));
             let card = victory_hle::streamline::adapter_name().unwrap_or_default();
             if chosen || !victory_hle::streamline::dlss_framegen_card(&card) {
-                offer_fsr(if chosen { "" } else { &card });
+                offer_fsr(if chosen { "" } else { &card }, false);
             }
         }
-        if let Some(dir) = fidelityfx_dir(&here) {
+        if let Some(dir) = fidelityfx_dir(&here, uses_pc_fsr).or_else(|| fidelityfx_dir(&here, false)) {
             s.insert("VICTORY_FIDELITYFX_DIR".to_owned(), dir.to_string_lossy().into_owned());
         }
     }
@@ -1159,6 +1193,9 @@ fn restart_args(o: &Play, exe: &Path) -> String {
         args.push("--framegen-ready".to_owned());
     }
     args.extend(["--fg-type".to_owned(), quoted(&o.fg_type), "--fps".to_owned(), o.fps.to_string()]);
+    if o.fsr != "off" {
+        args.extend(["--fsr".to_owned(), quoted(&o.fsr)]);
+    }
     if o.native_mouse {
         args.push("--native-mouse".to_owned());
     }
@@ -1208,6 +1245,7 @@ mod tests {
             framegen_ready: false,
             no_framegen_ready: false,
             fg_type: "auto".to_owned(),
+            fsr: "off".to_owned(),
             fps: 1000,
             native_mouse: false,
             keys: None,
@@ -1380,6 +1418,37 @@ mod tests {
         o.framegen_ready = true;
         let (s, _) = settings(&o, &[], None);
         assert!(!s.contains_key("VICTORY_FSR_FRAMEGEN") && !s.contains_key("VICTORY_FRAMEGEN_X"));
+    }
+
+    #[test]
+    fn amd_s_upscaler_takes_dlss_s_place_and_fsr_3_frame_generation_needs_no_dlss() {
+        let mut o = options();
+        o.fsr = "performance".to_owned();
+        o.framegen = Some(2);
+        // With NVIDIA's files there too: DLSS is not asked for.
+        for streamline in [None, Some(Path::new("."))] {
+            let (s, _) = settings(&o, &[], streamline);
+            let get = |k: &str| s.get(k).map(String::as_str);
+            assert_eq!((get("VICTORY_PC_FSR"), get("VICTORY_DLSS_MODE")), (Some("1"), Some("performance")));
+            assert_eq!((get("VICTORY_FSR_FRAMEGEN"), get("VICTORY_FRAMEGEN_X")), (Some("1"), Some("2")));
+            assert!(!s.contains_key("VICTORY_DLSS") && !s.contains_key("VICTORY_FRAMEGEN"));
+            assert_eq!((get("VICTORY_MENU_DLSS"), get("VICTORY_MENU_FRAMEGEN")), (Some("off"), Some("2")));
+        }
+        // Native: the scene at the picture's size. Without frame generation asked: the upscaler alone.
+        o.fsr = "native".to_owned();
+        o.framegen = None;
+        let (s, _) = settings(&o, &[], None);
+        assert_eq!(s["VICTORY_DLSS_MODE"], "dlaa");
+        assert!(s.contains_key("VICTORY_PC_FSR") && !s.contains_key("VICTORY_FSR_FRAMEGEN"));
+        // DLSS frame generation chosen: there is none without DLSS.
+        o.framegen = Some(2);
+        o.fg_type = "dlss".to_owned();
+        assert!(!settings(&o, &[], None).0.contains_key("VICTORY_FSR_FRAMEGEN"));
+        // Off (the default): nothing of it.
+        assert!(!settings(&options(), &[], Some(Path::new("."))).0.contains_key("VICTORY_PC_FSR"));
+        let again = restart_args(&o, Path::new("game.exe"));
+        assert!(again.contains("--fsr") && again.contains("native"), "{again}");
+        assert!(!restart_args(&options(), Path::new("game.exe")).contains("--fsr"));
     }
 
     #[test]
