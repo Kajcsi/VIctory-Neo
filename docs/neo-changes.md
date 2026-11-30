@@ -444,6 +444,19 @@ others have not been sent yet:
       go of host copies of textures. That tree's open pull request 3502
       measures 23 ms on average for the same sweep on an RTX 4070 SUPER and
       brings it to 2; not carried yet.
+    - **One program behind a room at 6 to 12 frames a second**
+      ([issue 25](https://github.com/KyleS98/VIctory-Neo/issues/25),
+      thefrenchwickler, RTX 4090): the particles' light atlas
+      (`ptfx_CS_lightAtlas_Sprite`, `2561af9577c47289`; folded wave64, 100
+      wave-wide branches on lane masks, 88 KB of code), one dispatch of
+      which held the card for up to 141 ms in a bar. Named in
+      `VICTORY_LEAVE_OUT` beside the two left out already, that room ran at
+      24 to 25. In the prologue's cell, where it is bound too, leaving it
+      out changes nothing: 33.2 and 33.3 frames a second against 33.0 and
+      33.1, the still picture within what two runs of one build differ by.
+      Not in the default list yet: what the room's lit particles look like
+      without it is not established, and the program wants to be made
+      cheaper, not dropped.
     - **What the lumps on a swing of the camera are.** Of 163 long frames
       in the cell's room, 105 had the copies of title buffers at 20 ms or
       more (100 to 200 MB brought up to date in one frame, where 46 MB is

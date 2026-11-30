@@ -296,6 +296,17 @@ cell at 17 to 19 frames a second.
   picture is exposed for the room.
 - **Hitches** when the title streams a new scene in, and during the first
   launches while shaders are translated and pipelines made (see below).
+- **Some interiors run at 6 to 12 frames a second**: a bar in "Welcome
+  Home", measured by thefrenchwickler on an RTX 4090
+  ([issue 25](https://github.com/KyleS98/VIctory-Neo/issues/25)). One
+  program is the cost, the particles' light atlas
+  (`ptfx_CS_lightAtlas_Sprite`, `2561af9577c47289`): a single dispatch of
+  it held that card for up to 141 ms. With it left out the same room ran at
+  24 to 25:
+  `--set VICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298,2561af9577c47289`.
+  What that does to lit particles (smoke, dust) is not established; in the
+  prologue's cell it changes neither the frame rate nor the picture. It is
+  not the default until the picture in such a room has been checked.
 - **Rendered frames stop at 60 a second.** The title steps its world at
   least one frame of its own rate, 30, however short the frame was, so above
   30 it ran fast. `victory play` now gives it the rate 60 (as its own code
