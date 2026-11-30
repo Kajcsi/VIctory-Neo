@@ -476,6 +476,67 @@ nothing) but the title's own main thread and the layer's thread that
 prepares the card's work, and where the threads run is worth more than any
 switch (nothing pinned: 34.8; as shipped: 39.4).
 
+23. **More on the memory, and where a frame goes on the card** (30
+    November). The console this title was made for has 16 GB for everything;
+    here the process held 40. What of that is the title, what a PC needs
+    beside it, and what is neither:
+
+    - **The title itself is about 11 GB** (its heaps 5 GB, its page pool
+      6 GB), as on the console.
+    - **A PC needs a second copy of what the card reads**: the console's
+      memory is one, the card reads the title's memory where it lies; a PC's
+      card has its own. That is the textures on the card (9 GB of its 14)
+      and 6 GB of the PC's memory shared with it for buffers.
+    - **The rest is neither.** 13 GB are the display driver's shader cache
+      files, read once at the start and kept. They are large because the
+      translated programs are: NVIDIA's `DXCache` folder holds 57 GB on the
+      test PC, about 41 GB of it this title's (16 GB and 4 GB mapped while
+      it plays; nine files of 2 GB and three of 1 GB from the preload).
+      Then the heaps of the process and of the layer (6 GB; the layer's
+      half of it holds 1.35 GB alive), and windows of title memory 2.5
+      times what is read in them.
+
+    What was tried on it:
+
+    - **The driver's files taken out of the process by themselves**
+      (`VICTORY_CACHE_FILES=1`, off unless asked for): 33,049 to 27,144 MB
+      in one run, 16,555 to 737 MB in another, in under a second on a thread
+      of its own and with nothing written anywhere, for they are unchanged
+      pages of a file. Three runs with a pass every 6 s (111 passes) had the
+      frames as without. It is off by default for one run of seven: its game
+      stood still 7 s after its only pass and the title ended itself, as it
+      does after any long stall. That end is in 3 of 363 runs of those two
+      days, on builds without this too, so it is most likely chance; it is
+      not known. Windows takes these pages first when memory runs short
+      (item 19 does it for the whole process), so nothing is lost by
+      waiting for more runs.
+    - **Windows of title memory on a finer grid** (`VICTORY_WINDOW_KB=1024`,
+      with and without `VICTORY_WINDOW_TAILS=1`): worse. 40.2 and 42.1 GB
+      committed where the default has 33: the smaller windows are cut from
+      blocks of 64 MiB (88 of them against 13) and the large ones stay.
+    - **The working set emptied whenever allowed** (every 30 s;
+      `VICTORY_TRIM_MB=60000`): the process between 2 and 17 GB for the
+      whole run, 6.4 ms from one frame to the next and 58 frames over 50 ms
+      where the same build without has 7.2 ms and 47. So whoever wants the
+      process small at all times can raise `VICTORY_TRIM_MB` (20000: handed
+      back whenever the PC has less than 20 GB free). The price is that
+      Windows then writes the untouched pages to the page file, some 16 GB
+      in a session; the default waits until memory is short.
+
+    **Where a frame's time on the card goes** (the diagnostics build's
+    timing run, every command timed by itself, in the prologue's cell,
+    scene 1280x720): 24.7 ms a frame in about 6,400 commands. 11.6 ms in
+    3,870 indirect draws, 9.1 ms in 2,030 compute dispatches, 2.0 ms in 380
+    mesh draws, 1.1 ms in 74 alias copies, 0.7 ms in 187 plain draws. The
+    heaviest single command takes 1.7 ms; 1,005 kinds of command are named.
+    So the card needs 25 ms for a frame, the thread that prepares its work
+    another 25 beside it (item 22), and neither has one thing to take out:
+    it is the count of small commands, each of which the console's own
+    graphics code runs for next to nothing. (One room is the exception, a
+    bar where one program takes up to 141 ms: item 22, issue 25.) What
+    helps from here is fewer and cheaper commands: draws and dispatches
+    joined, and less waiting between dispatches that write.
+
 Tried on 28 November and left out, for no gain measured: asking the write
 tracker about a submission's memory on a helper thread beside its start
 (view memory and the kernel's part), reading the pages' last writes with no

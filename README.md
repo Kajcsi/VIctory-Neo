@@ -334,8 +334,12 @@ cell at 17 to 19 frames a second.
   to 16 GB in the test, 5 GB free to 22 GB, with no longer frames around it
   ([docs/neo-changes.md](docs/neo-changes.md), item 19). Before that, a
   session with other programs open ran the PC down to 2.6 GB free and stood
-  still for 17 seconds. Closing what you can still helps. foxhound measures
-  20 GB in use (28 GB committed) on a 32 GB PC with a 12 GB card.
+  still for 17 seconds. Closing what you can still helps. The title itself
+  is about 11 GB of it, as on the console; what a PC adds, what is wasted,
+  and what was tried on it is in item 23. (The driver's cache of this
+  title's compiled shaders also takes about 41 GB on disk, in NVIDIA's
+  `DXCache` folder.) foxhound measures 20 GB in use (28 GB committed) on a
+  32 GB PC with a 12 GB card.
 
 ## What Neo adds
 
