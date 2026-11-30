@@ -519,9 +519,9 @@ switch (nothing pinned: 34.8; as shipped: 39.4).
       whole run, 6.4 ms from one frame to the next and 58 frames over 50 ms
       where the same build without has 7.2 ms and 47. So whoever wants the
       process small at all times can raise `VICTORY_TRIM_MB` (20000: handed
-      back whenever the PC has less than 20 GB free). The price is that
-      Windows then writes the untouched pages to the page file, some 16 GB
-      in a session; the default waits until memory is short.
+      back whenever the PC has less than 20 GB free). (This said at first
+      that Windows then writes some 16 GB to the page file in a session.
+      Measured the day after, it does not: item 24.)
 
     **Where a frame's time on the card goes** (the diagnostics build's
     timing run, every command timed by itself, in the prologue's cell,
@@ -536,6 +536,71 @@ switch (nothing pinned: 34.8; as shipped: 39.4).
     bar where one program takes up to 141 ms: item 22, issue 25.) What
     helps from here is fewer and cheaper commands: draws and dispatches
     joined, and less waiting between dispatches that write.
+
+24. **The game's memory handed back by its size, a launch that stood still
+    and why, and what a smaller PC needs** (30 November). The whole account,
+    with the numbers and how each was measured, is
+    [docs/memory.md](memory.md). In short:
+
+    - **`victory play` hands back what the game does not touch whenever it
+      holds more than 20 GB** (two fifths of the PC's memory on a smaller PC;
+      `--keep-memory` leaves it to when the PC runs short, as item 19 does
+      it). 6 to 16 GB in memory where it was 40. In the ten seconds after a
+      hand-back in the cell there were 2 to 6 frames over 50 ms, where the
+      ten seconds before had 9 to 17. Windows keeps what it is handed in
+      memory until something else wants the room: the page file's use did
+      not move through these runs (2,031 to 2,051 MB before, during, after).
+    - **Stand-ins for smaller PCs** (most of this PC's memory locked away):
+      with 26 GB free at the start, a 32 GB PC, the heaviest settings ran at
+      32 to 33 frames a second as with 64 GB, free memory at 263 MB once
+      while the world loaded and one hand-back later at 8 GB. With 12 to
+      13 GB free, a 16 GB PC, the Series S profile ran the opening and the
+      cell at 37.7 frames a second (36.6 with all the memory), free memory
+      down to 144 MB, five hand-backs; the Series X profile does not fit.
+      A real 16 GB PC with a page file of 24 GB ran out of commit after 1 to
+      3 minutes of chapter 1
+      ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26),
+      Anxwiety, RTX 4060 Ti): the process commits 25 GB on Series S and 33
+      on Series X, and the hand-back frees memory, not commit.
+    - **A launch that stood still about 100 s in, and the title ending
+      itself after it** (`+0x23cf683`). `victory play` now prints where
+      every thread is when no frame has begun for ten seconds
+      (`VICTORY_STALL_STACKS=0`: not). The first one caught: a thread of
+      Direct3D's inside NVIDIA's `NvMemMapStoragex.dll`, the driver's store
+      of compiled programs in mapped files, holding the driver's lock, with
+      thirteen pipeline threads and one that translates a list waiting for
+      it. 2 of some 340 runs before did this, and 3 of some 35 in which the
+      working set, the driver's files with it, had been emptied in the first
+      minute and a half. So nothing is taken out of the process while
+      pipelines are made: for its size after a minute without one, when the
+      PC is short after ten seconds, or at once below a third of the line.
+    - **Render target aliasing and lazily made depth twins are off by
+      default**, as that tree has had them since its commit `4ffb47bb`
+      (they left blocks of stale content; `VICTORY_ALIAS_TARGETS=1` and
+      `VICTORY_LAZY_TWINS=1` turn them on). Neo had carried the first form
+      of both with item 14, on.
+    - **Four of that tree's merges on the write watch and the copies**,
+      which apply as they are: refused ranges not asked of the kernel again
+      for 64 frames (its pull request 2834, 101Leafy), copy ranges made of
+      runs of written page parts (2971, Brazzo978), a query for newer
+      writes that copies no page records (2795, ghptc), and copies under
+      1 KiB by SSE2 moves (2116, OGShotz, for Zen 2). On the test PC the
+      walk came out as before with them (7.4 ms from one frame to the next,
+      57 frames over 50 ms; without, 7.1 to 7.9 and 60 to 66).
+    - **The swings of the camera, further.** A long frame's copies are not
+      copies made anew: of 114 MB in such a frame 5 MB were ranges copied
+      whole, 71 MB were parts of 70 ranges of 256 KiB and more that the
+      title had written, and 39 MB smaller ones; the largest is always the
+      same buffer of 182 MB, of which 7 to 29 MB are written in a frame.
+      Nor is it the line of submissions: 8, 16 and 32 in it gave 7.0, 7.1
+      and 6.9 ms from one frame to the next, where 64 gives 7.1 to 7.9. So
+      the title writes two and a half times the memory in those frames and
+      each megabyte costs what it always costs. `--smooth` evens that out
+      (item 20); making the megabyte cheaper is what is left.
+    - **The page file.** Neo makes none and removes none: what the game
+      committed is given back by Windows when it ends (37.5, 67.8 and 37.7 GB
+      committed in all before, during and after a run). The file's size is a
+      Windows setting.
 
 Tried on 28 November and left out, for no gain measured: asking the write
 tracker about a submission's memory on a helper thread beside its start

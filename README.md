@@ -16,7 +16,7 @@ change in the game, and keeps what holds.
 > affiliated with or endorsed by the title's developer or publisher, nor by
 > NVIDIA or AMD. See [docs/asset-policy.md](docs/asset-policy.md).
 
-## Where it stands (29 November 2026)
+## Where it stands (30 November 2026)
 
 | | |
 |---|---|
@@ -26,8 +26,9 @@ change in the game, and keeps what holds.
 | **Light** | The title's own ray tracing does not run fast enough yet. An estimate stands in for bounce light and reflections: rooms are lit, reflections are blurry. |
 | **Upscaling and frames** | DLSS upscaling and frame generation on every RTX card (20, 30, 40, 50). The frames in between are made by AMD FSR 3, built in: it is what the numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. Not on Radeon or Arc yet: here FSR 3 frame generation runs only together with DLSS. [Quick start](#quick-start) has the commands. |
 | **Input** | A controller, or keyboard and mouse: the mouse aims the camera directly (no stick in between), a PC key layout, and the game's prompts show the keys you press. |
-| **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention), 32 GB of RAM, a card with 16 GB to be comfortable, an SSD. |
-| **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, title cards under frame generation, dark screens, 8 GB cards, memory. |
+| **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention) and an SSD. **A card with 8 GB works** on the Series S profile (measured by the owners of an RTX 4060 Ti and a Radeon RX 6600). **32 GB of RAM runs the heaviest settings at full speed; 16 GB runs the Series S profile** if the page file is large enough (both on stand-ins). [What it needs](#what-it-needs) has the numbers. |
+| **Memory** | Once a scene has loaded the game holds **6 to 16 GB** in memory, where it held 40: what it does not touch is handed back to Windows (at once if the PC runs short), and all of it the moment the game closes. [docs/memory.md](docs/memory.md). |
+| **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, title cards under frame generation, dark screens, late frames when the camera swings, a 16 GB PC with a small page file. |
 
 ## Quick start
 
@@ -110,9 +111,13 @@ monitor's refresh rate.
   The first start translates the title's shaders (minutes) and the driver
   compiles each pipeline the first time it is drawn. Each launch writes down
   what it needed, so it gets smoother over the first two or three.
-- **A launch may end while it loads** (the title's own watchdog: a write to
-  address 0 at `+0x23cf683` in the log). It happens most on the first start
-  of a new build; start it again.
+- **A launch may end while it loads** (the title's own exit after a frame
+  of half a minute: a write to address 0 at `+0x23cf683` in the log). It
+  happens most on the first start of a new build; start it again. From
+  30 November the log says what stood still (every thread's stack after ten
+  seconds without a frame). The one caught so far was the display driver at
+  its own shader cache while the world's pipelines were first drawn:
+  [docs/memory.md](docs/memory.md).
 - **The first start asks once whether to download NVIDIA's DLSS files**
   (RTX cards). Either way works: in the cell DLSS Quality measured 31.4 and
   Performance 31.7 against 30.9 without it (on the build of 27 November).
@@ -135,6 +140,7 @@ Other ways to run it:
 | `victory.exe play <exe> --res 1080to1440` | Series X, scene at 1920x1080 (26 here) |
 | `victory.exe play <exe> --series-s --fps 30` | the title's own frame rate |
 | `victory.exe play <exe> --res 1440 --dlss performance --smooth` | even frames: the rate follows what the scene holds |
+| `victory.exe play <exe> --series-s --keep-memory` | the game's untouched memory stays with it until the PC runs short (by default it is handed back above 20 GB) |
 | `victory.exe play <exe> --series-s --set VICTORY_MOUSE_CAPTURE=1 --set VICTORY_PAD_KEYS=pc` | keyboard and mouse (below) |
 | `victory.exe play <exe> --series-s --set VICTORY_X=1` | add or override a switch |
 | `scripts\play-foxhound.ps1 -Exe <exe> -SeriesS` | the same from PowerShell, with a log file |
@@ -238,6 +244,36 @@ play by hand are **not measured here yet**.
 On the same PC, fxceless/victory-fork's `main` of 28 November ran the same
 cell at 17 to 19 frames a second.
 
+## What it needs
+
+Measured on 30 November; how, and what a "stand-in" is, is in
+[docs/memory.md](docs/memory.md).
+
+| | What works | Measured on |
+|---|---|---|
+| **Graphics card with 8 GB** | Series S profile. The card stays under its budget (5.1 of 8 GB) at 11 to 18 frames a second in chapter 1 | an RTX 4060 Ti and a Radeon RX 6600, by their owners; a stand-in here |
+| **32 GB of RAM** | The heaviest settings (Series X at 2560x1440, DLSS Performance, frame generation) at 32 to 33 frames a second, as with 64 GB | stand-in |
+| **16 GB of RAM** | Series S profile at 37 to 38 frames a second through the opening and the cell, as with 64 GB. It needs a large page file: with 24 GB a real 16 GB PC ran out after 1 to 3 minutes; 32 GB or more is reckoned from what the game commits and not confirmed yet | stand-in (with a 60 GB page file); the 24 GB by the owner of a 16 GB PC |
+| **Memory in use** | 6 to 16 GB once a scene has loaded, where it was 40 GB (it still rises to that while the world loads and the driver makes its pipelines). The title's own part is about 11 GB, as on the console | this PC |
+
+What made that so:
+
+- **The game's memory it does not touch is handed back to Windows**, by its
+  size and at once when the PC runs short. On the 32 GB stand-in free memory
+  fell to 263 MB while the world loaded; one hand-back later the run went on
+  at 33 frames a second. Before this, the same thing on a real session stood
+  still for 17 seconds.
+- **Cards under 9 GB start with settings of their own**, found on a real
+  RX 6600 by its owner: held to a 7 GB budget, the test card ends 758 MB
+  under it where it had ended 358 MB over, with more textures loaded.
+- **Nothing lingers when the game closes.** What it had committed goes back
+  to Windows the moment it ends (37.5, 67.8 and 37.7 GB committed in all
+  before, during and after a run), and with memory to spare nothing was
+  written to the page file at all.
+
+Not there yet: a 16 GB PC with a small page file still runs out, because
+the hand-back frees memory and not commit.
+
 ## What is not right yet
 
 - **No ray tracing.** The title traces its indirect light, reflections and
@@ -274,7 +310,8 @@ cell at 17 to 19 frames a second.
 - **Cloth looks faceted** in some close shots (a T-shirt's folds show their
   triangles: a cutscene at the first house's sink shows it). Not looked into
   yet, nor compared with the console.
-- **Cards with 8 GB.** With the defaults the card went over its budget
+- **Cards with 8 GB work** on the Series S profile (see "What it needs"
+  above). With the old defaults the card went over its budget
   after a scene change, Windows paged its memory and the frame rate fell to
   2 or 3 ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)).
   `victory play` now asks the card for its memory and starts a card under
@@ -326,13 +363,14 @@ cell at 17 to 19 frames a second.
   they are, and where the fix lies, is in items 18 and 22.
 - **Frame generation adds latency** (about one rendered frame), as it does
   in any game, and its in-between frames can smear fast motion.
-- **Memory.** On this PC the game holds 36 to 42 GB of RAM (40 at
+- **Memory.** On this PC the game took 36 to 42 GB of RAM (40 at
   2560x1440 with frame generation), with a 24 GB card that it fills with
   textures. Most of that it never touches again (13 GB of it is the display
-  driver's own shader cache), so when the PC has less than a tenth of its
-  memory free the layer now hands the untouched part back to Windows: 40 GB
-  to 16 GB in the test, 5 GB free to 22 GB, with no longer frames around it
-  ([docs/neo-changes.md](docs/neo-changes.md), item 19). Before that, a
+  driver's own shader cache), so the layer now hands the untouched part back
+  to Windows whenever the game holds more than 20 GB, and at once when the PC
+  runs short: 6 to 16 GB in memory where it was 40
+  ([docs/memory.md](docs/memory.md)). `--keep-memory` turns the first off.
+  Before that, a
   session with other programs open ran the PC down to 2.6 GB free and stood
   still for 17 seconds. Closing what you can still helps. The title itself
   is about 11 GB of it, as on the console; what a PC adds, what is wasted,
@@ -421,6 +459,14 @@ people's:
   **RomanFama592**, whose open
   [pull request 1944](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/1944)
   for cards of 8 GB is carried here.
+- **Anxwiety**, whose report from a 16 GB PC with an RTX 4060 Ti
+  ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)) showed
+  that the card held and commit did not, with the table to prove it;
+  **thefrenchwickler**, who found the one program behind a room at 6 to 12
+  frames a second ([issue 25](https://github.com/KyleS98/VIctory-Neo/issues/25));
+  and **101Leafy**, **Brazzo978**, **ghptc** and **OGShotz**, whose changes
+  to that tree's write watch and copies (its pull requests 2834, 2971, 2795
+  and 2116) are carried here.
 - **Melow-code**, for seven pull requests here (the last two:
   [24](https://github.com/KyleS98/VIctory-Neo/pull/24), a lock the present
   kept and waited for, and

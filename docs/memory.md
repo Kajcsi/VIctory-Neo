@@ -1,0 +1,167 @@
+# Memory: what the game takes, what a PC needs, and what Neo does about it
+
+30 November 2026. Test PC: Ryzen 9 9950X3D, RTX 3090 Ti (24 GB), 64 GB of RAM,
+Windows 11, a page file of 60 GB.
+
+The console this title was made for has 16 GB for everything. On the test PC
+the game process held 40 GB in memory. This page says where that was, what was
+done about it, what a smaller PC needs, and how each number was measured.
+
+A **stand-in** below is the test PC made smaller: a card's budget set by a
+switch (`VICTORY_VRAM_BUDGET_MB`), or most of the RAM locked away by another
+program so that Windows cannot use it. A stand-in is not the real thing. Where
+the owner of the real thing measured, it says so.
+
+## In short
+
+| | What was measured | On what |
+|---|---|---|
+| **A card with 8 GB** | Stays under its budget: 6.3 GB in use where it was 7.4 GB (358 MB over) | stand-in |
+| | 5.1 of 8 GB in use; 11 to 17 frames a second in chapter 1 (Series S, DLSS Quality) | RTX 4060 Ti, by its owner ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)) |
+| | 16 to 18 frames a second in chapter 1 (Series S, 720p) | Radeon RX 6600, by its owner ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)) |
+| **A PC with 32 GB** | The heaviest settings (Series X at 2560x1440, DLSS Performance, frame generation) at 32 to 33 frames a second, the same as with 64 GB | stand-in, 26 GB free at the start |
+| **A PC with 16 GB** | The Series S profile at 37 to 38 frames a second through the opening and the cell, the same as with 64 GB; free memory went down to 144 MB | stand-in, 12 to 13 GB free at the start, with a page file of 60 GB |
+| | Ran out of *commit* after 1 to 3 minutes of chapter 1, with a page file of 24 GB | 16 GB PC, by its owner (issue 26) |
+| | The Series X profile does not fit | stand-in |
+| **In memory while it plays** | 6 to 16 GB once a scene has loaded, where it was 40 GB; still up to 40 GB while the world loads | test PC |
+| **The title's own memory** | About 11 GB, as on the console | test PC |
+
+## What a PC needs
+
+- **Graphics card.** 8 GB works on the Series S profile. `victory play` asks
+  the card for its memory and starts a card under 9 GB with settings of its
+  own (below). Frame generation takes 1.5 to 2 GB of the card: leave it off on
+  such a card first.
+- **RAM.** 32 GB for the Series X profile. 16 GB for the Series S profile,
+  and then the page file matters (next point).
+- **Page file.** What counts is *commit*: RAM plus page file. The process
+  commits 25 GB on the Series S profile and 33 GB on Series X (to 40 GB at
+  2560x1440 with frame generation), and the rest of the PC wants 8 to 20 GB
+  beside it. On a 16 GB PC that should mean a page file of 32 GB or more:
+  with 24 GB a real one ran out (issue 26), and the stand-in here had 60 GB.
+  The 32 is reckoned from those numbers, not confirmed on a 16 GB PC yet.
+  "System managed size" works if the disk has the room for it to grow.
+- **Disk.** The display driver keeps what it compiled for this title in its
+  own cache: about 41 GB of 57 GB in NVIDIA's `DXCache` folder on the test PC
+  after a preload.
+
+## Where the 40 GB were
+
+Read from outside the process (`VirtualQueryEx`, `QueryWorkingSetEx`) and from
+the diagnostics build's memory lines, at 2560x1440 with frame generation:
+
+| What | In memory |
+|---|---|
+| The display driver's shader cache files, mapped by it (`*.nvph`: one of 16 GB, one of 4 GB) | 13.1 GB |
+| The PC's memory shared with the card: copies of windows of title memory 5.4 GB (of which 2.1 GB was ever asked for), the lists' scratch memory 1.0 GB, upload blocks, staging | 9.9 GB |
+| The process heap (the title's threads and the drivers) | 3.2 GB |
+| The layer's own allocations (1.35 GB alive in 3.0 GB committed) | 3.0 GB |
+| The title's heaps, and its pages | 2.3 GB + 2.3 GB |
+
+The title itself is about 11 GB committed (heaps 5 GB, page pool 6 GB). A PC
+needs a second copy of what the card reads, because its card has memory of its
+own where the console's reads the title's memory in place: the textures on the
+card (9 GB of its 14) and 6 GB of RAM shared with it for buffers. The rest is
+neither, and most of the whole is never touched again once it is there.
+
+## What Neo does
+
+1. **Hands back what the game does not touch** (30 November; on unless
+   `victory play` is given `--keep-memory`). Whenever the process holds more
+   than 20 GB in memory (two fifths of the PC's memory on a smaller PC, 6 GB at
+   least), the part it does not touch is handed back to Windows, on a thread of
+   its own. Emptied once, a working set of 40.0 GB was 2.3 GB, and 3.8 GB half
+   a minute later with the game running on; in play it then holds 6 to 16 GB. In
+   the ten seconds after a hand-back in the cell there were 2 to 6 frames over
+   50 ms, where the ten seconds before had 9 to 17 (the camera was swinging in
+   both).
+2. **Does the same at once when the PC runs short** (29 November): below a
+   tenth of the PC's memory free, 3 GB at least and 8 GB at most. On the 32 GB
+   stand-in free memory fell to 263 MB while the world loaded; one hand-back
+   later the process was at 5.5 GB and the run went on at 33 frames a second.
+   Before this, a play session on the test PC with other programs open ran
+   down to 2.6 GB free and stood still for 17 seconds.
+3. **Waits for the display driver.** Nothing is taken out of the process
+   while pipelines are being made: for its size only after a minute without
+   one, when short after ten seconds, or at once below a third of the line.
+   Why is in "A launch that stands still" below. The price: while the world
+   loads and for the first minutes after, the process still rises to what it
+   held before (40 GB on the test PC), and is handed back once that is over.
+   In a run of four and a half minutes from the start of the game that was
+   at the very end.
+4. **Starts cards under 9 GB with settings of their own** (30 November):
+   textures as allocations of their own (blocks of 64 MiB kept 1.4 to 1.7 GB
+   free inside them), idle textures let go although a slot still shows them,
+   the lists' allocators renewed, 256 MB kept back for render targets on
+   Series S and 768 MB on Series X where it was 3,072 MB, and 94 % of the
+   budget for textures where frame generation is off. Found switch by switch
+   on a real RX 6600 by its owner (issue 10). `--card-mb <MB>` gives the card's
+   memory in place of what is found.
+5. **Can take the driver's cache files out by themselves**
+   (`VICTORY_CACHE_FILES=1`, off unless asked for): 13 GB of unchanged file
+   pages, free at once. Off by default until more runs have been made with it.
+
+Switches: `VICTORY_TRIM=0` (no hand-back at all), `VICTORY_TRIM_MB=<n>` (the
+line of free memory), `VICTORY_TRIM_SET_MB=<n>` or `auto` (the size).
+
+## The page file, and what happens when the game closes
+
+Neo makes no page file and cannot remove one. `pagefile.sys` is Windows' own
+file: its size is a Windows setting (System Properties, Advanced, Performance,
+Virtual memory), it cannot be deleted while Windows runs, and a size Windows
+grew it to stays until the next restart.
+
+What Windows does by itself when the game closes was measured, 15 to 20
+seconds after the window was gone:
+
+| Run | Committed in all, before / while playing / after | Page file in use, before / while playing / after |
+|---|---|---|
+| Series S, 64 GB | 37.5 / 67.8 / 37.7 GB | 2,051 / 2,050 / 2,050 MB |
+| Series X at 1440p, 64 GB | 38.1 / 83.9 / 37.9 GB | 2,038 / 2,038 / 2,034 MB |
+| Series X at 1440p, 32 GB stand-in | 55.8 / 95.5 / 55.5 GB | 2,050 / 2,072 / 2,024 MB |
+| Series S, 16 GB stand-in | 71.5 / not read / 71.6 GB | 2,024 / 4,172 / 4,182 MB |
+
+So everything the game had committed is given back the moment it ends, and
+with memory to spare nothing of it was ever written to the page file, hand-back
+or not: Windows keeps the pages it was handed in memory until something else
+wants the room. On the 16 GB stand-in 2.1 GB were written, and they stayed
+after the game had closed: those are pages of the *other* programs on the PC,
+which Windows moved out to make room and reads back when those programs touch
+them again.
+
+If the file itself is too large for your disk, that is the Windows setting
+above. Do not make it small on a 16 GB PC (see "What a PC needs").
+
+## A launch that stands still, and what it was
+
+Some launches stood still about 100 seconds in, where the game's world begins,
+and half a minute later the title ended itself: an access violation at
+`+0x23cf683` (write 0x0), which is how the title leaves when a frame took too
+long, and how most reports of "it crashed" end.
+
+From 30 November `victory play` prints where every thread is when no frame
+has begun for ten seconds (`VICTORY_STALL_STACKS=0`: not), so that such a log
+says what stood still. The first one caught: a thread of Direct3D's inside
+NVIDIA's `NvMemMapStoragex.dll`, the driver's store of compiled programs in
+mapped files, holding the driver's lock; thirteen of the layer's pipeline
+threads and one that translates a list waiting for it; the title's present
+waiting for that list. It is the driver at its own cache while the world's
+pipelines are first drawn.
+
+It happened in 2 of some 340 runs before, and in 3 of some 35 runs in which the
+process's memory, the driver's cache files with it, had been taken out of the
+working set in the first minute and a half. Hence point 3 above.
+
+Not done: keeping the title from ending itself after a long frame. It is the
+title's own check, on its render thread after the present returns.
+
+## What is not done
+
+- **Commit is not lowered.** The hand-back frees memory, not commit: a PC
+  whose RAM and page file together are too small still runs out (issue 26).
+  The layer's rule for low commit holds textures back; it does not give
+  commit back yet.
+- **Windows of title memory hold 2.5 times what is read in them.** A finer
+  grid was measured and made it worse (40 to 42 GB committed against 33).
+- **The driver's cache is 41 GB on disk** for this title, because the
+  translated programs are large.
