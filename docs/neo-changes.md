@@ -424,6 +424,16 @@ others have not been sent yet:
       Melow-code): where the two-plane composer could not be made, the
       present called itself with its own lock still held and waited for
       good; `drop` of a reference is an error in that crate from now on.
+    - **The fold's late mask joins have their values**
+      ([pull request 22](https://github.com/KyleS98/VIctory-Neo/pull/22),
+      Melow-code, a follow-up to 14): a join of numbers that only a later
+      join of lane masks reads kept a silent zero on the paths that bring
+      no value. No program of the title is known to have that shape: all
+      26,084 translate before and after, and the cell runs and looks the
+      same (33.0 and 33.1 frames a second before, 33.1 and 32.8 with it).
+      **It changes the translator's sources, so the shaders are made anew:
+      run the preload again after this one** (PRELOAD SHADERS in the F1
+      menu, or `victory.exe preload`; 20 minutes here).
     - **The check runs green again.** Ten places clippy stopped it at had
       come in with merged code (dead code outside the diagnostics build,
       two functions with many arguments, test lines); every pull request

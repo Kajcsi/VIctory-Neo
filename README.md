@@ -406,9 +406,11 @@ people's:
   **RomanFama592**, whose open
   [pull request 1944](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/1944)
   for cards of 8 GB is carried here.
-- **Melow-code**, for six pull requests here (the sixth,
+- **Melow-code**, for seven pull requests here (the last two:
   [24](https://github.com/KyleS98/VIctory-Neo/pull/24), a lock the present
-  kept and waited for): two flags of the scalar
+  kept and waited for, and
+  [22](https://github.com/KyleS98/VIctory-Neo/pull/22), the fold's late
+  mask joins): two flags of the scalar
   instructions ([8](https://github.com/KyleS98/VIctory-Neo/pull/8), after
   TaynanGT's in Vice-Tay, and [12](https://github.com/KyleS98/VIctory-Neo/pull/12)),
   BC7 indices in BCPack ([13](https://github.com/KyleS98/VIctory-Neo/pull/13)),
