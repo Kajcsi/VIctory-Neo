@@ -1004,6 +1004,7 @@ impl Hub {
 }
 
 impl State {
+    #[allow(clippy::too_many_arguments)]
     fn poll(
         &mut self,
         devices: &[Device; DEVICES],
