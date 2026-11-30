@@ -27,7 +27,7 @@ change in the game, and keeps what holds.
 | **Upscaling and frames** | DLSS upscaling and frame generation on every RTX card (20, 30, 40, 50). The frames in between are made by AMD FSR 3, built in: it is what the numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. Not on Radeon or Arc yet: here FSR 3 frame generation runs only together with DLSS. [Quick start](#quick-start) has the commands. |
 | **Input** | A controller, or keyboard and mouse: the mouse aims the camera directly (no stick in between), a PC key layout, and the game's prompts show the keys you press. |
 | **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention) and an SSD. **A card with 8 GB works** on the Series S profile (measured by the owners of an RTX 4060 Ti and a Radeon RX 6600). **32 GB of RAM runs the heaviest settings at full speed; 16 GB runs the Series S profile** if the page file is large enough (both on stand-ins). [What it needs](#what-it-needs) has the numbers. |
-| **Memory** | Once a scene has loaded the game holds **6 to 16 GB** in memory, where it held 40: what it does not touch is handed back to Windows (at once if the PC runs short), and all of it the moment the game closes. [docs/memory.md](docs/memory.md). |
+| **Memory** | The game holds up to 40 GB in memory (about 11 GB of it is the title's own, as on the console). A PC with less than 48 GB installed starts in **low-memory mode** (experimental; `--low-memory` asks for it anywhere): what the game does not touch is handed back to Windows, and it then holds **6 to 16 GB** once a scene has loaded. All of it goes back the moment the game closes. [docs/memory.md](docs/memory.md). |
 | **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, title cards under frame generation, dark screens, late frames when the camera swings, a 16 GB PC with a small page file. |
 
 ## Quick start
@@ -140,7 +140,7 @@ Other ways to run it:
 | `victory.exe play <exe> --res 1080to1440` | Series X, scene at 1920x1080 (26 here) |
 | `victory.exe play <exe> --series-s --fps 30` | the title's own frame rate |
 | `victory.exe play <exe> --res 1440 --dlss performance --smooth` | even frames: the rate follows what the scene holds |
-| `victory.exe play <exe> --series-s --keep-memory` | the game's untouched memory stays with it until the PC runs short (by default it is handed back above 20 GB) |
+| `victory.exe play <exe> --series-s --low-memory` | experimental: the game's untouched memory is handed back to Windows (on by itself under 48 GB of RAM; `--keep-memory` turns it off there) |
 | `victory.exe play <exe> --series-s --set VICTORY_MOUSE_CAPTURE=1 --set VICTORY_PAD_KEYS=pc` | keyboard and mouse (below) |
 | `victory.exe play <exe> --series-s --set VICTORY_X=1` | add or override a switch |
 | `scripts\play-foxhound.ps1 -Exe <exe> -SeriesS` | the same from PowerShell, with a log file |
@@ -254,15 +254,16 @@ Measured on 30 November; how, and what a "stand-in" is, is in
 | **Graphics card with 8 GB** | Series S profile. The card stays under its budget (5.1 of 8 GB) at 11 to 18 frames a second in chapter 1 | an RTX 4060 Ti and a Radeon RX 6600, by their owners; a stand-in here |
 | **32 GB of RAM** | The heaviest settings (Series X at 2560x1440, DLSS Performance, frame generation) at 32 to 33 frames a second, as with 64 GB | stand-in |
 | **16 GB of RAM** | Series S profile at 37 to 38 frames a second through the opening and the cell, as with 64 GB. It needs a large page file: with 24 GB a real 16 GB PC ran out after 1 to 3 minutes; 32 GB or more is reckoned from what the game commits and not confirmed yet | stand-in (with a 60 GB page file); the 24 GB by the owner of a 16 GB PC |
-| **Memory in use** | 6 to 16 GB once a scene has loaded, where it was 40 GB (it still rises to that while the world loads and the driver makes its pipelines). The title's own part is about 11 GB, as on the console | this PC |
+| **Memory in use** | Up to 40 GB; in low-memory mode 6 to 16 GB once a scene has loaded (it still rises while the world loads and the driver makes its pipelines). The title's own part is about 11 GB, as on the console | this PC |
 
 What made that so:
 
-- **The game's memory it does not touch is handed back to Windows**, by its
-  size and at once when the PC runs short. On the 32 GB stand-in free memory
-  fell to 263 MB while the world loaded; one hand-back later the run went on
-  at 33 frames a second. Before this, the same thing on a real session stood
-  still for 17 seconds.
+- **Low-memory mode** (experimental): the game's memory it does not touch
+  is handed back to Windows, by its size and at once when the PC runs short.
+  It is on by itself on a PC with less than 48 GB installed, which is where
+  the game does not fit otherwise, and off elsewhere unless `--low-memory`
+  asks for it. On the 32 GB stand-in free memory fell to 263 MB while the
+  world loaded; one hand-back later the run went on at 33 frames a second.
 - **Cards under 9 GB start with settings of their own**, found on a real
   RX 6600 by its owner: held to a 7 GB budget, the test card ends 758 MB
   under it where it had ended 358 MB over, with more textures loaded.
@@ -371,11 +372,12 @@ the hand-back frees memory and not commit.
 - **Memory.** On this PC the game took 36 to 42 GB of RAM (40 at
   2560x1440 with frame generation), with a 24 GB card that it fills with
   textures. Most of that it never touches again (13 GB of it is the display
-  driver's own shader cache), so the layer now hands the untouched part back
-  to Windows whenever the game holds more than 20 GB, and at once when the PC
-  runs short: 6 to 16 GB in memory where it was 40
-  ([docs/memory.md](docs/memory.md)). `--keep-memory` turns the first off.
-  Before that, a
+  driver's own shader cache). In low-memory mode the layer hands the
+  untouched part back to Windows, whenever the game holds more than two
+  fifths of the PC's memory and at once when the PC runs short: 6 to 16 GB
+  in memory where it was 40 ([docs/memory.md](docs/memory.md)). That mode is
+  experimental: on by itself where less than 48 GB is installed, and off on
+  a PC with more unless `--low-memory` is given. Without it, a
   session with other programs open ran the PC down to 2.6 GB free and stood
   still for 17 seconds. Closing what you can still helps. The title itself
   is about 11 GB of it, as on the console; what a PC adds, what is wasted,

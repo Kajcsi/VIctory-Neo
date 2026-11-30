@@ -602,6 +602,21 @@ switch (nothing pinned: 34.8; as shipped: 39.4).
       committed in all before, during and after a run). The file's size is a
       Windows setting.
 
+25. **The hand-backs are low-memory mode, and off where the game fits**
+    (30 November, later). Item 24 had `victory play` hand the game's
+    untouched memory back on every PC. It is an experimental mode now: on by
+    itself where less than 48 GiB of memory is installed (the process holds
+    up to 40 GB; the stand-ins for 16 and 32 GB PCs did not get through the
+    world's load without it), off above, where the game fits and taking its
+    memory out can only cost. `victory play --low-memory`
+    (`VICTORY_LOW_MEMORY=1`) asks for it anywhere, `--keep-memory` (`0`) turns
+    it off anywhere, and the log's first lines say which it is and why. Both
+    hand-backs go with the mode, the one of item 19 for a PC that runs short
+    too; a line given outright (`VICTORY_TRIM_MB`, `VICTORY_TRIM_SET_MB`) is
+    still an ask of its own. On the test PC of 64 GB: off as it starts, no
+    hand-back, 32.9 frames a second in the cell, the process at 42 GB; with
+    `--low-memory`, on, one hand-back, 32.9.
+
 Tried on 28 November and left out, for no gain measured: asking the write
 tracker about a submission's memory on a helper thread beside its start
 (view memory and the kernel's part), reading the pages' last writes with no

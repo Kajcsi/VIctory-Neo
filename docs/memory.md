@@ -23,7 +23,7 @@ the owner of the real thing measured, it says so.
 | **A PC with 16 GB** | The Series S profile at 37 to 38 frames a second through the opening and the cell, the same as with 64 GB; free memory went down to 144 MB | stand-in, 12 to 13 GB free at the start, with a page file of 60 GB |
 | | Ran out of *commit* after 1 to 3 minutes of chapter 1, with a page file of 24 GB | 16 GB PC, by its owner (issue 26) |
 | | The Series X profile does not fit | stand-in |
-| **In memory while it plays** | 6 to 16 GB once a scene has loaded, where it was 40 GB; still up to 40 GB while the world loads | test PC |
+| **In memory while it plays** | Up to 40 GB. In low-memory mode 6 to 16 GB once a scene has loaded; still up to 40 GB while the world loads | test PC |
 | **The title's own memory** | About 11 GB, as on the console | test PC |
 
 ## What a PC needs
@@ -66,11 +66,19 @@ neither, and most of the whole is never touched again once it is there.
 
 ## What Neo does
 
-1. **Hands back what the game does not touch** (30 November; on unless
-   `victory play` is given `--keep-memory`). Whenever the process holds more
-   than 20 GB in memory (two fifths of the PC's memory on a smaller PC, 6 GB at
-   least), the part it does not touch is handed back to Windows, on a thread of
-   its own. Emptied once, a working set of 40.0 GB was 2.3 GB, and 3.8 GB half
+Points 1 to 3 are **low-memory mode**, which is experimental. It is on by
+itself on a PC with less than 48 GB of memory installed, where the game's
+40 GB do not fit, and off on a PC with more. `victory play --low-memory` (or
+`VICTORY_LOW_MEMORY=1`) turns it on anywhere, `--keep-memory` off anywhere; the
+log's first lines say which it is and why. It is experimental because taking
+memory out of the process at the wrong moment made a stall of the display
+driver's more likely (below), which point 3 is there to avoid. The stand-ins
+for 16 and 32 GB PCs on this page ran with it, as such PCs do by themselves.
+
+1. **Hands back what the game does not touch** (30 November). Whenever the
+   process holds more than two fifths of the PC's memory (6 GB at least, 20 GB
+   at most), the part it does not touch is handed back to Windows, on a thread
+   of its own. Emptied once, a working set of 40.0 GB was 2.3 GB, and 3.8 GB half
    a minute later with the game running on; in play it then holds 6 to 16 GB. In
    the ten seconds after a hand-back in the cell there were 2 to 6 frames over
    50 ms, where the ten seconds before had 9 to 17 (the camera was swinging in
@@ -101,8 +109,10 @@ neither, and most of the whole is never touched again once it is there.
    (`VICTORY_CACHE_FILES=1`, off unless asked for): 13 GB of unchanged file
    pages, free at once. Off by default until more runs have been made with it.
 
-Switches: `VICTORY_TRIM=0` (no hand-back at all), `VICTORY_TRIM_MB=<n>` (the
-line of free memory), `VICTORY_TRIM_SET_MB=<n>` or `auto` (the size).
+Switches: `VICTORY_LOW_MEMORY=1` or `0` (the mode, whatever is installed),
+`VICTORY_TRIM=0` (no hand-back at all), `VICTORY_TRIM_MB=<n>` (the line of free
+memory) and `VICTORY_TRIM_SET_MB=<n>` or `auto` (the size); the last two are an
+ask of their own with the mode off.
 
 ## The page file, and what happens when the game closes
 
