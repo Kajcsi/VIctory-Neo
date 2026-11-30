@@ -251,6 +251,14 @@ pub(crate) struct Play {
     /// still caps it. Title build 1.0.2.1.
     #[arg(long)]
     smooth: bool,
+    /// Leave the game's memory with it until the PC runs short. Without this option the
+    /// part it does not touch is handed back to Windows whenever the game holds more than
+    /// 20 GB (two fifths of the PC's memory on a smaller PC; `VICTORY_TRIM_SET_MB`): 6 to
+    /// 16 GB in memory where it was 40. Windows keeps what it is handed in memory until
+    /// something else wants the room, so nothing is written to disk while there is memory
+    /// to spare. It waits while the display driver makes pipelines.
+    #[arg(long)]
+    keep_memory: bool,
     /// The graphics card's own memory in MB, for the settings a card with little of it
     /// starts with (under 9,000: an 8 GB card). Found out unless given; 0: not looked for.
     #[arg(long, value_name = "MB")]
@@ -524,6 +532,9 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     }
     if o.smooth {
         s.insert("VICTORY_PACE".to_owned(), "1".to_owned());
+    }
+    if !o.keep_memory {
+        s.insert("VICTORY_TRIM_SET_MB".to_owned(), "auto".to_owned());
     }
     for (k, v) in o.more.iter().filter_map(|m| m.split_once('=')) {
         s.insert(k.trim().to_owned(), v.trim().to_owned());
@@ -1142,6 +1153,9 @@ fn restart_args(o: &Play, exe: &Path) -> String {
     if o.smooth {
         args.push("--smooth".to_owned());
     }
+    if o.keep_memory {
+        args.push("--keep-memory".to_owned());
+    }
     if let Some(mb) = o.card_mb {
         args.extend(["--card-mb".to_owned(), mb.to_string()]);
     }
@@ -1180,6 +1194,7 @@ mod tests {
             native_mouse: false,
             keys: None,
             smooth: false,
+            keep_memory: false,
             card_mb: Some(0),
             more: Vec::new(),
             preload: false,
@@ -1225,6 +1240,15 @@ mod tests {
         let line = restart_args(&o, Path::new("x.exe"));
         assert!(line.contains("--smooth") && line.contains("--card-mb 8100"), "{line}");
         assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_PACE").as_deref(), Some("1"));
+        // The game's untouched memory is handed back by its size unless it is to keep it.
+        assert!(!line.contains("--keep-memory"), "{line}");
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_TRIM_SET_MB").as_deref(), Some("auto"));
+        o.keep_memory = true;
+        assert!(restart_args(&o, Path::new("x.exe")).contains("--keep-memory"));
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_TRIM_SET_MB"), None);
+        o.keep_memory = false;
+        o.more.push("VICTORY_TRIM_SET_MB=30000".to_owned());
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_TRIM_SET_MB").as_deref(), Some("30000"));
     }
 
     #[test]

@@ -244,6 +244,30 @@ pub(crate) fn prefetch_limit(bytes: u64, pressure: bool, critical: bool, limited
 ///
 /// It is done again no sooner than half a minute later, and two minutes later when the last
 /// one gave back less than 512 MB (the memory is then held by others, or in use).
+///
+/// **For its size too** (`VICTORY_TRIM_SET_MB`; `victory play` sets `auto` unless it is given
+/// `--keep-memory`): whenever the process holds more than that in memory, whatever the PC has
+/// free, and then no sooner than two minutes after the last time. `auto` is two fifths of the
+/// PC's memory, 6 GiB at least and 20 at most. With the whole working set emptied every 30 s
+/// for a run the process stayed between 2 and 17 GB and the frames came as without (6.4 ms
+/// from one to the next and 58 over 50 ms, against 7.2 and 47). What Windows does with what it
+/// is handed: pages of files are free at once; pages the process had written stay in memory
+/// until something else wants the room, and only then go to the page file. With memory to
+/// spare the page file's use did not move through runs with this on (2,031 to 2,051 MB before,
+/// during and after); on a stand-in for a 16 GB PC it rose by 2.1 GB, pages of other programs.
+/// What the game committed is given back when it ends.
+///
+/// **Not while the display driver makes pipelines** ([`quiet`]). Three runs of thirty in which
+/// the working set was emptied in the first minute and a half stood still about 101 s in,
+/// where the game's world begins and its pipelines are first drawn, and the title ended itself
+/// as it does after a frame of half a minute (two of some 340 runs without did the same). The
+/// stacks of one (`run.rs`, the stall watch) have a thread of Direct3D's inside NVIDIA's
+/// `NvMemMapStoragex.dll`, the driver's store of compiled programs in mapped files, holding the
+/// driver's lock, and thirteen of our pipeline threads and one that translates a list waiting
+/// for it. The pages of those files had been taken out of the process shortly before. So for
+/// its size the working set is emptied only when no pipeline has been made or loaded for a
+/// minute and none waits to be; when the PC is short of memory, after ten seconds of that, or
+/// at once below a third of the line.
 mod trim {
     use super::{GIB, MIB};
     use std::sync::OnceLock;
@@ -261,15 +285,29 @@ mod trim {
         Some(mb.map_or((total / 10).clamp(3 * GIB, 8 * GIB), |mb| mb * MIB))
     }
 
-    fn asked(total: u64) -> Option<u64> {
-        static ASKED: OnceLock<(bool, Option<u64>)> = OnceLock::new();
-        let (off, mb) = *ASKED.get_or_init(|| {
+    /// The size in bytes over which the process's memory is handed back whatever the PC has
+    /// free, on a PC of `total` bytes: a number of MB, or `auto` (two fifths of the PC's
+    /// memory, 6 GiB at least and 20 at most). `None`: not for its size.
+    pub(super) fn set_line(total: u64, off: bool, spec: Option<&str>) -> Option<u64> {
+        match spec.map(str::trim) {
+            _ if off => None,
+            None | Some("") | Some("0") => None,
+            Some("auto") => Some((total / 5 * 2).clamp(6 * GIB, 20 * GIB)),
+            Some(v) => v.parse::<u64>().ok().filter(|mb| *mb > 0).map(|mb| mb * MIB),
+        }
+    }
+
+    /// The two lines: free memory under which, and the process's size over which.
+    fn asked(total: u64) -> (Option<u64>, Option<u64>) {
+        static ASKED: OnceLock<(bool, Option<u64>, Option<String>)> = OnceLock::new();
+        let (off, mb, set) = ASKED.get_or_init(|| {
             (
                 std::env::var_os("VICTORY_TRIM").is_some_and(|v| v == "0"),
                 std::env::var("VICTORY_TRIM_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()),
+                std::env::var("VICTORY_TRIM_SET_MB").ok(),
             )
         });
-        line(total, off, mb)
+        (line(total, *off, *mb), set_line(total, *off, set.as_deref()))
     }
 
     /// How long after a trim that gave back `gave` bytes the next may come, ms.
@@ -288,13 +326,18 @@ mod trim {
 
     /// Asked once a second with the PC's free and whole memory.
     pub(super) fn look(physical: u64, total: u64) {
-        let Some(line) = asked(total) else { return };
-        if physical >= line {
+        let (line, set) = asked(total);
+        let quiet = super::quiet();
+        let short = line.filter(|line| physical < *line && (quiet >= 10_000 || physical < *line / 3));
+        // (The process's size is asked for only where the PC is not short already.)
+        let large = if short.is_none() && quiet >= 60_000 { set.filter(|set| working_set() >= *set) } else { None };
+        if short.is_none() && large.is_none() {
             return;
         }
         let now = crate::host::coarse_ms();
         let last = LAST[0].load(Ordering::Relaxed);
-        if last != 0 && now.saturating_sub(last) < rest(LAST[1].load(Ordering::Relaxed)) {
+        let wait = rest(LAST[1].load(Ordering::Relaxed)).max(if short.is_some() { 0 } else { 120_000 });
+        if last != 0 && now.saturating_sub(last) < wait {
             return;
         }
         if BUSY.swap(true, Ordering::Relaxed) {
@@ -310,12 +353,19 @@ mod trim {
             let took = began.elapsed().as_millis();
             let free = super::physical_free();
             let gave = free.saturating_sub(physical);
+            let why = match (short, large) {
+                (Some(line), _) => {
+                    format!("the PC ran short of memory ({} MB free, under the line of {} MB)", physical / MIB, line / MIB)
+                }
+                (None, Some(line)) => {
+                    format!("the process held {} MB, over the line of {} MB (play --keep-memory: left with it)", set / MIB, line / MIB)
+                }
+                (None, None) => String::new(),
+            };
             tracing::warn!(
                 target: "victory_gpu::memory",
-                "the PC ran short of memory ({} MB free, under the line of {} MB): the process's memory it does not touch \
-                 was handed back in {took} ms (VICTORY_TRIM=0: not done): {} -> {} MB in the working set, {} MB free now{}",
-                physical / MIB,
-                line / MIB,
+                "{why}: the process's memory it does not touch was handed back in {took} ms (VICTORY_TRIM=0: not done): \
+                 {} -> {} MB in the working set, {} MB free now{}",
                 set / MIB,
                 working_set() / MIB,
                 free / MIB,
@@ -329,6 +379,20 @@ mod trim {
             BUSY.store(false, Ordering::Relaxed);
         }
     }
+}
+
+/// How long the display driver has been left alone, ms: since a host pipeline was last made or
+/// loaded, 0 while one waits to be made. Asked once a second (the sweep), which is how fine it
+/// is.
+fn quiet() -> u64 {
+    static SEEN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+    let now = crate::host::coarse_ms().max(1);
+    let made = crate::pipeline::made_so_far();
+    if crate::pipeline::making() > 0 || SEEN[0].swap(made, Ordering::Relaxed) != made || SEEN[1].load(Ordering::Relaxed) == 0 {
+        SEEN[1].store(now, Ordering::Relaxed);
+        return 0;
+    }
+    now.saturating_sub(SEEN[1].load(Ordering::Relaxed))
 }
 
 /// The display driver's shader cache files can be taken out of the process's memory once the
@@ -410,7 +474,8 @@ mod cache_files {
             NEXT.store(now + times().0, Ordering::Relaxed);
             return;
         }
-        if now < next || BUSY.swap(true, Ordering::Relaxed) {
+        // (Not while the driver is at these files: see `trim`.)
+        if now < next || super::quiet() < 60_000 || BUSY.swap(true, Ordering::Relaxed) {
             return;
         }
         NEXT.store(now + times().1, Ordering::Relaxed);
@@ -546,6 +611,15 @@ mod tests {
         assert_eq!(line(128 * GIB, false, None), Some(8 * GIB));
         assert_eq!(line(64 * GIB, false, Some(12_000)), Some(12_000 * MIB));
         assert_eq!(line(64 * GIB, true, Some(12_000)), None);
+        // For its size: not unless asked; `auto` by the PC's memory; a number is MB.
+        use super::trim::set_line;
+        assert_eq!(set_line(64 * GIB, false, None), None);
+        assert_eq!(set_line(64 * GIB, false, Some("0")), None);
+        assert_eq!(set_line(64 * GIB, false, Some("auto")), Some(20 * GIB));
+        assert_eq!(set_line(32 * GIB, false, Some("auto")), Some(32 * GIB / 5 * 2));
+        assert_eq!(set_line(8 * GIB, false, Some("auto")), Some(6 * GIB));
+        assert_eq!(set_line(64 * GIB, false, Some(" 24000 ")), Some(24_000 * MIB));
+        assert_eq!(set_line(64 * GIB, true, Some("auto")), None);
         // A trim that gave back little is not repeated for two minutes.
         assert_eq!(rest(100 * MIB), 120_000);
         assert_eq!(rest(4 * GIB), 30_000);
