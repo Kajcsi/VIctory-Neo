@@ -244,6 +244,17 @@ pub(crate) struct Play {
     /// these keys.
     #[arg(long, value_name = "LAYOUT")]
     keys: Option<String>,
+    /// Even frames: the frame rate follows what the scene holds (`VICTORY_PACE=1`). A
+    /// whole rate the frames can keep is held (one lower when they come late, one higher
+    /// when they have kept it for a while), so frames wait for their turn instead of
+    /// coming as they are made. A little slower than uncapped, and steadier; `--fps`
+    /// still caps it. Title build 1.0.2.1.
+    #[arg(long)]
+    smooth: bool,
+    /// The graphics card's own memory in MB, for the settings a card with little of it
+    /// starts with (under 9,000: an 8 GB card). Found out unless given; 0: not looked for.
+    #[arg(long, value_name = "MB")]
+    card_mb: Option<u64>,
     /// Add or override a switch, as often as needed: `--set VICTORY_X=1`.
     #[arg(long = "set", value_name = "NAME=VALUE")]
     more: Vec<String>,
@@ -357,6 +368,46 @@ fn parse_menu(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A graphics card with less memory of its own than this many MB starts with the settings of
+/// [`small_card`]: 8 GB cards report 7,900 to 8,200.
+const SMALL_CARD_MB: u64 = 9_000;
+
+/// The card's own memory in MB: `--card-mb`, else asked of the card the layer will use
+/// (`None`: not looked for, or no card found).
+fn card_mb(o: &Play) -> Option<u64> {
+    match o.card_mb {
+        Some(0) => None,
+        Some(mb) => Some(mb),
+        #[cfg(windows)]
+        None => victory_shader::emit::host::hardware_adapter().map(|(_, _, own)| own >> 20),
+        #[cfg(not(windows))]
+        None => None,
+    }
+}
+
+/// What a card with little memory of its own starts with (the saved menu and `--set` still
+/// win). With the defaults such a card went over its budget at the first scene change and
+/// stayed there at 2 to 3 frames a second, textures waiting as blurred or black squares
+/// (KyleS98/VIctory-Neo issues 10 and 23: an RX 6600 and an RTX 5060, 8 GB). What changed that
+/// on the RX 6600, measured by its owner: textures as allocations of their own (blocks of
+/// 64 MiB kept 1.5 to 1.7 GB free inside them that nothing else could use), idle textures let
+/// go although a slot still shows them, the lists' allocators renewed, and less of the card
+/// kept back for render targets, which was sized for a 1440p picture (3,072 MB; 590 to 705 MB
+/// were used at 720p). Without frame generation the textures also get more of the budget (94 %
+/// against 90); with it the fifth it needs stays free.
+fn small_card(series_s: bool, framegen: bool) -> Vec<(&'static str, &'static str)> {
+    let mut s = vec![
+        ("VICTORY_TEXTURE_POOL", "0"),
+        ("VICTORY_SLOT_EVICT", "1"),
+        ("VICTORY_ALLOCATOR_TRIM", "1"),
+        ("VICTORY_CARD_ROOM_FOR_TARGETS_MB", if series_s { "256" } else { "768" }),
+    ];
+    if !framegen {
+        s.push(("VICTORY_TEXTURE_ROOM_PERCENT", "94"));
+    }
+    s
+}
+
 /// The settings of a start and whether it is the Series S profile: the
 /// options, what the menu saved over them (`menu`), `--set` over both.
 /// `streamline`: the folder with NVIDIA's files, if there is one.
@@ -451,6 +502,11 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     if (1..60).contains(&fps) {
         set("VICTORY_FRAME_INTERVAL_MS", &format!("{:.3}", 1000.0 / f64::from(fps)));
     }
+    if card_mb(o).is_some_and(|mb| mb < SMALL_CARD_MB) {
+        for (k, v) in small_card(series_s, framegen_x.is_some()) {
+            s.insert(k.to_owned(), v.to_owned());
+        }
+    }
     for (k, v) in menu.iter().filter(|(k, _)| !k.starts_with("VICTORY_MENU_")) {
         if v.is_empty() {
             s.remove(k);
@@ -465,6 +521,9 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     }
     if let Some(keys) = o.keys.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         s.insert("VICTORY_PAD_KEYS".to_owned(), keys.to_owned());
+    }
+    if o.smooth {
+        s.insert("VICTORY_PACE".to_owned(), "1".to_owned());
     }
     for (k, v) in o.more.iter().filter_map(|m| m.split_once('=')) {
         s.insert(k.trim().to_owned(), v.trim().to_owned());
@@ -1080,6 +1139,12 @@ fn restart_args(o: &Play, exe: &Path) -> String {
     if let Some(keys) = &o.keys {
         args.extend(["--keys".to_owned(), quoted(keys)]);
     }
+    if o.smooth {
+        args.push("--smooth".to_owned());
+    }
+    if let Some(mb) = o.card_mb {
+        args.extend(["--card-mb".to_owned(), mb.to_string()]);
+    }
     for more in &o.more {
         args.extend(["--set".to_owned(), quoted(more)]);
     }
@@ -1114,9 +1179,52 @@ mod tests {
             fps: 1000,
             native_mouse: false,
             keys: None,
+            smooth: false,
+            card_mb: Some(0),
             more: Vec::new(),
             preload: false,
         }
+    }
+
+    #[test]
+    fn a_card_with_little_memory_starts_with_its_own_settings_and_set_still_wins() {
+        let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).cloned();
+        let mut o = options();
+        o.series_s = true;
+        o.dlss = "off".to_owned();
+        // Not looked for (or a card with memory enough): the defaults.
+        let (plain, _) = settings(&o, &[], None);
+        assert_eq!(get(&plain, "VICTORY_TEXTURE_POOL").as_deref(), Some("1"));
+        assert_eq!(get(&plain, "VICTORY_SLOT_EVICT"), None);
+        o.card_mb = Some(24_000);
+        assert_eq!(settings(&o, &[], None).0, plain);
+        // An 8 GB card.
+        o.card_mb = Some(8_100);
+        let (s, _) = settings(&o, &[], None);
+        assert_eq!(get(&s, "VICTORY_TEXTURE_POOL").as_deref(), Some("0"));
+        assert_eq!(get(&s, "VICTORY_SLOT_EVICT").as_deref(), Some("1"));
+        assert_eq!(get(&s, "VICTORY_ALLOCATOR_TRIM").as_deref(), Some("1"));
+        assert_eq!(get(&s, "VICTORY_CARD_ROOM_FOR_TARGETS_MB").as_deref(), Some("256"));
+        assert_eq!(get(&s, "VICTORY_TEXTURE_ROOM_PERCENT").as_deref(), Some("94"));
+        // Series X keeps more back for its larger targets.
+        o.series_s = false;
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_CARD_ROOM_FOR_TARGETS_MB").as_deref(), Some("768"));
+        // With frame generation the card's fifth for it stays free.
+        o.dlss = "performance".to_owned();
+        o.framegen = Some(2);
+        let (s, _) = settings(&o, &[], Some(Path::new("x")));
+        assert_eq!(get(&s, "VICTORY_TEXTURE_ROOM_PERCENT").as_deref(), Some("80"));
+        assert_eq!(get(&s, "VICTORY_TEXTURE_POOL").as_deref(), Some("0"));
+        // --set and the saved menu still win.
+        o.more = vec!["VICTORY_TEXTURE_POOL=1".to_owned()];
+        let (s, _) = settings(&o, &parse_menu("VICTORY_SLOT_EVICT=0\r\n"), Some(Path::new("x")));
+        assert_eq!(get(&s, "VICTORY_TEXTURE_POOL").as_deref(), Some("1"));
+        assert_eq!(get(&s, "VICTORY_SLOT_EVICT").as_deref(), Some("0"));
+        // And the options are kept over a restart.
+        o.smooth = true;
+        let line = restart_args(&o, Path::new("x.exe"));
+        assert!(line.contains("--smooth") && line.contains("--card-mb 8100"), "{line}");
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_PACE").as_deref(), Some("1"));
     }
 
     #[test]
