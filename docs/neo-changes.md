@@ -617,6 +617,20 @@ switch (nothing pinned: 34.8; as shipped: 39.4).
     hand-back, 32.9 frames a second in the cell, the process at 42 GB; with
     `--low-memory`, on, one hand-back, 32.9.
 
+26. **The hand-backs are on by default again, on every PC** (30 November,
+    later still). Item 25 had them on by themselves only where less than
+    48 GiB of memory is installed. That rule went by the wrong number: the
+    session that stood still for 17 seconds (item 19) was on a PC of 64 GB
+    with other programs open, and with item 25 that PC had no hand-back at
+    all. Both lines go by what is free and what is held at the time, so they
+    do nothing on a PC that has the room and act on one that does not,
+    whatever is installed. `victory play --keep-memory`
+    (`VICTORY_LOW_MEMORY=0`) turns them off; `--low-memory` is still taken
+    and is the default. In the cell they cost nothing measured (32.9 frames
+    a second on and off). What stays open is item 24's: memory taken out
+    while the display driver makes pipelines made a launch that stands still
+    more likely, and the wait that avoids it has few runs behind it yet.
+
 Tried on 28 November and left out, for no gain measured: asking the write
 tracker about a submission's memory on a helper thread beside its start
 (view memory and the kernel's part), reading the pages' last writes with no
