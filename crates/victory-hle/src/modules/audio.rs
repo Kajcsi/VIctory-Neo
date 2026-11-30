@@ -682,6 +682,46 @@ fn dump_input(index: u32, context: Context) {
     let _ = std::fs::write(dir.join(format!("{n:02}-{index}.xma")), input.unwrap_or_default());
 }
 
+// imported fix from scorpions audio.rs
+
+fn audio_thread_priority() {
+    if std::env::var_os("VICTORY_AUDIO_PRIORITY")
+        .is_some_and(|v| v == "0")
+    {
+        return;
+    }
+
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{
+            AvSetMmThreadCharacteristicsW,
+            GetCurrentThread,
+            SetThreadPriority,
+            THREAD_PRIORITY_HIGHEST,
+        };
+
+        let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
+        let mut index = 0u32;
+
+        let mmcss = unsafe {
+            AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index)
+        };
+
+        let raised = unsafe {
+            SetThreadPriority(
+                GetCurrentThread(),
+                THREAD_PRIORITY_HIGHEST,
+            )
+        } != 0;
+
+        tracing::info!(
+            mmcss = !mmcss.is_null(),
+            raised,
+            "XMA audio decoder priority"
+        );
+    }
+}
+
 /// Starts the decoding thread on the first enabled voice, and has it fill
 /// rings now: a voice just enabled or read from.
 fn wake_decoder() {
@@ -691,6 +731,7 @@ fn wake_decoder() {
             std::thread::Builder::new()
                 .name("victory XMA decoder".into())
                 .spawn(|| {
+                    audio_thread_priority();
                     loop {
                         xma().pump();
                         // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
