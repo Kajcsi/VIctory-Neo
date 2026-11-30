@@ -110,11 +110,17 @@ pub(crate) fn refresh() {
     HEADROOM.store(physical.min(commit), Ordering::Relaxed);
     trim::look(physical, status.ullTotalPhys);
     cache_files::look();
+    // The census of the PC memory shared with the card, every five seconds (`crate::census`).
+    if let Some([_, _, budget, used]) = crate::host::host().and_then(|h| h.video_memory()) {
+        crate::census::say(used, budget);
+    }
     let was = pressured();
     let pressure = next_pressure(was, physical, commit);
     if pressure != was {
         PRESSURED.store(pressure, Ordering::Relaxed);
         if pressure {
+            // (One look at both: each is a call to Windows or DXGI.)
+            let (private, shared) = where_memory_is();
             tracing::warn!(
                 pid = std::process::id(),
                 frame = crate::frame::current(),
@@ -124,6 +130,8 @@ pub(crate) fn refresh() {
                 texture_staging_mib = crate::texture::live_staging_bytes() >> 20,
                 spare_scratch_mib = crate::host::ALIVE[4].load(Ordering::Relaxed) >> 20,
                 game_filled_gpu_texture_mib = crate::resource::KINDS[1].load(Ordering::Relaxed) >> 20,
+                process_private_mib = private >> 20,
+                card_shared_in_use_mib = shared >> 20,
                 "host memory pressure: limiting texture prefetch and idle upload storage"
             );
         } else {
@@ -161,6 +169,20 @@ pub(crate) fn physical_free() -> u64 {
 
 pub(crate) fn pressured() -> bool {
     PRESSURED.load(Ordering::Relaxed)
+}
+
+/// The process's private bytes and the PC memory the card has in use for it (DXGI's
+/// non-local group), for the memory lines: where the memory that is not free went. On a
+/// 16 GB PC (issue 26) the non-local group's budget, half the PC's memory, was the limit
+/// with commit and free memory to spare.
+pub(crate) fn where_memory_is() -> (u64, u64) {
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut c = PROCESS_MEMORY_COUNTERS { cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
+    // SAFETY: our own process and a sized structure.
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
+    let shared = crate::host::host().and_then(|h| h.video_memory()).map_or(0, |[_, _, _, used]| used);
+    (c.PagefileUsage as u64, shared)
 }
 
 /// How long host copies of placed textures whose title memory is no longer
@@ -403,6 +425,7 @@ mod trim {
             let ok = unsafe { K32EmptyWorkingSet(GetCurrentProcess()) } != 0;
             let took = began.elapsed().as_millis();
             let free = super::physical_free();
+            let (private, shared) = super::where_memory_is();
             let gave = free.saturating_sub(physical);
             let why = match (short, large) {
                 (Some(line), _) => {
@@ -416,11 +439,13 @@ mod trim {
             tracing::warn!(
                 target: "victory_gpu::memory",
                 "{why}: the process's memory it does not touch was handed back in {took} ms (VICTORY_TRIM=0: not done): \
-                 {} -> {} MB in the working set, {} MB free now{}",
+                 {} -> {} MB in the working set, {} MB free now{}; {} MB private, {} MB of the PC's memory shared with the card in use",
                 set / MIB,
                 working_set() / MIB,
                 free / MIB,
-                if ok { "" } else { "; Windows refused" }
+                if ok { "" } else { "; Windows refused" },
+                private / MIB,
+                shared / MIB
             );
             LAST[1].store(gave, Ordering::Relaxed);
             LAST[0].store(crate::host::coarse_ms().max(1), Ordering::Relaxed);
