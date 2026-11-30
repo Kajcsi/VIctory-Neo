@@ -109,6 +109,7 @@ pub(crate) fn refresh() {
     let (physical, commit) = (status.ullAvailPhys, status.ullAvailPageFile);
     HEADROOM.store(physical.min(commit), Ordering::Relaxed);
     trim::look(physical, status.ullTotalPhys);
+    cache_files::look();
     let was = pressured();
     let pressure = next_pressure(was, physical, commit);
     if pressure != was {
@@ -330,6 +331,161 @@ mod trim {
     }
 }
 
+/// The display driver's shader cache files can be taken out of the process's memory once the
+/// driver has read them (`VICTORY_CACHE_FILES=1`; off unless asked for, see the end).
+///
+/// NVIDIA's driver keeps what it compiled in files of its own (`*.nvph`, in its `DXCache`
+/// folder) and maps them whole into the process that uses them. For this title they are large:
+/// one of 16 GB and one of 4 GB on the test PC, of 57 GB in that folder, because a pipeline
+/// kept in the layer's own library is only a short record there and the compiled programs are
+/// in the driver's files. Making the title's pipelines at the start reads most of them, and
+/// what was read stays in the process's memory for the run: 13.1 GB of the 40 GB the process
+/// held (10.1 of the 16 and 3.1 of the 4, by `QueryWorkingSetEx`), not touched again unless a
+/// new pipeline is made.
+///
+/// They are pages of a file, unchanged: taken out of the working set they are free memory at
+/// once (nothing is written anywhere), and a page the driver reads again comes back from
+/// Windows' own cache of the file. So they are taken out a minute and a half after the first
+/// sweep and every five minutes from then on (the driver reads more of them as pipelines are
+/// made), on a thread of its own. The mappings are looked for above the title's own addresses
+/// only (its page pool is slow to ask about, and none of this is there), by the name of the
+/// file behind them. Other drivers' files are left alone: not measured.
+///
+/// Measured on 2026-11-29: a pass takes 0.8 to 1.0 s on its thread and the frames around it
+/// are as without (three runs with a pass every 6 s, 111 passes: 6.7 and 7.2 ms from one frame
+/// to the next, 41 and 62 frames over 50 ms; without, 7.2 to 7.3 ms and 47 to 48); in a run it
+/// took 33,049 to 27,144 MB, in another 16,555 to 737 MB. It is off by default for one run of
+/// the seven: its game stood still 7 s after its only pass, as pipelines were first bound, and
+/// the title ended itself as it does after any long stall. That end is in 3 of 363 runs of
+/// those two days, on builds without this too, and 111 passes went by without it; so most
+/// likely chance, and not known. These are pages Windows takes first and for nothing when
+/// memory runs short ([`trim`] does it for the whole process), so nothing is lost by waiting
+/// for more runs.
+mod cache_files {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    /// When the next pass is due (coarse ms; 0: the first sweep has not been).
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    /// After the first sweep, and between passes, ms (`VICTORY_CACHE_FILES_S=<first>,<every>`
+    /// in seconds names others: a test).
+    const FIRST: u64 = 90_000;
+    const EVERY: u64 = 300_000;
+
+    fn times() -> (u64, u64) {
+        static TIMES: OnceLock<(u64, u64)> = OnceLock::new();
+        *TIMES.get_or_init(|| {
+            let asked = std::env::var("VICTORY_CACHE_FILES_S").ok();
+            let mut parts = asked.iter().flat_map(|v| v.split(',')).map(|p| p.trim().parse::<u64>().ok());
+            match (parts.next().flatten(), parts.next().flatten()) {
+                (Some(first), Some(every)) if every >= 1 => (first * 1000, every * 1000),
+                _ => (FIRST, EVERY),
+            }
+        })
+    }
+    /// Mappings smaller than this are not asked about.
+    const SMALLEST: usize = 64 << 20;
+    /// The title's memory lies below this, everything of the host's far above.
+    const HOST_FROM: usize = 1 << 40;
+
+    fn on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("VICTORY_CACHE_FILES").is_some_and(|v| v == "1"))
+    }
+
+    /// Whether a mapped file of that name is a shader cache of the display driver.
+    pub(super) fn is_cache(name: &str) -> bool {
+        name.rsplit(['\\', '/']).next().is_some_and(|file| file.len() > 5 && file.to_ascii_lowercase().ends_with(".nvph"))
+    }
+
+    /// Asked once a second.
+    pub(super) fn look() {
+        if !on() {
+            return;
+        }
+        let now = crate::host::coarse_ms().max(1);
+        let next = NEXT.load(Ordering::Relaxed);
+        if next == 0 {
+            NEXT.store(now + times().0, Ordering::Relaxed);
+            return;
+        }
+        if now < next || BUSY.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        NEXT.store(now + times().1, Ordering::Relaxed);
+        let spawned = std::thread::Builder::new().name("victory-cache-files".into()).spawn(|| {
+            pass();
+            BUSY.store(false, Ordering::Relaxed);
+        });
+        if spawned.is_err() {
+            BUSY.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn working_set() -> u64 {
+        use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut c = PROCESS_MEMORY_COUNTERS { cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
+        // SAFETY: our own process and a sized structure.
+        unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
+        c.WorkingSetSize as u64
+    }
+
+    fn pass() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_MAPPED, MEMORY_BASIC_INFORMATION, VirtualQuery, VirtualUnlock};
+        use windows_sys::Win32::System::ProcessStatus::K32GetMappedFileNameW;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let began = std::time::Instant::now();
+        let before = working_set();
+        let (mut files, mut bytes) = (0u32, 0u64);
+        let mut at = HOST_FROM;
+        // SAFETY (the whole loop): questions about our own address space, and for a mapping of
+        // a cache file the call that takes pages which are not locked out of the working set
+        // (it changes nothing they hold; a page read again comes back).
+        unsafe {
+            let mut info: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+            while VirtualQuery(at as *const _, &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) != 0 {
+                let (base, size) = (info.BaseAddress as usize, info.RegionSize);
+                if info.State == MEM_COMMIT && info.Type == MEM_MAPPED && size >= SMALLEST {
+                    let mut name = [0u16; 520];
+                    let n = K32GetMappedFileNameW(GetCurrentProcess(), base as *const _, name.as_mut_ptr(), name.len() as u32) as usize;
+                    if n > 0 && is_cache(&String::from_utf16_lossy(&name[..n.min(name.len())])) {
+                        files += 1;
+                        bytes += size as u64;
+                        // In pieces, so that no other thread's memory call waits long behind one.
+                        let mut piece = base;
+                        while piece < base + size {
+                            let len = (base + size - piece).min(64 << 20);
+                            VirtualUnlock(piece as *mut _, len);
+                            piece += len;
+                        }
+                    }
+                }
+                let Some(next) = base.checked_add(size.max(0x1000)) else { break };
+                at = next;
+            }
+        }
+        if files > 0 {
+            static SAID: AtomicU64 = AtomicU64::new(0);
+            let after = working_set();
+            // The first pass, and later ones that gave back a gigabyte or more.
+            if SAID.fetch_add(1, Ordering::Relaxed) == 0 || before.saturating_sub(after) >= 1 << 30 {
+                tracing::info!(
+                    target: "victory_gpu::memory",
+                    "the display driver's shader cache files ({files} mapped, {} MB) taken out of the process's memory in {} ms \
+                     (VICTORY_CACHE_FILES=1): {} -> {} MB in the working set, {} MB of the PC's memory free now",
+                    bytes >> 20,
+                    began.elapsed().as_millis(),
+                    before >> 20,
+                    after >> 20,
+                    super::physical_free() >> 20
+                );
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,5 +549,15 @@ mod tests {
         // A trim that gave back little is not repeated for two minutes.
         assert_eq!(rest(100 * MIB), 120_000);
         assert_eq!(rest(4 * GIB), 30_000);
+    }
+    #[test]
+    fn the_drivers_shader_cache_files_are_told_by_their_name() {
+        use super::cache_files::is_cache;
+        assert!(is_cache(r"\Device\HarddiskVolume3\Users\x\AppData\Local\NVIDIA\DXCache\0002a9ddd953f4b6.nvph"));
+        assert!(is_cache("33CBA9DDD953F4B6.NVPH"));
+        assert!(!is_cache(r"\Device\HarddiskVolume3\cache\host-pipelines.bin"));
+        assert!(!is_cache(r"\Device\HarddiskVolume3\a.nvph\shaders.rpf"));
+        assert!(!is_cache(".nvph"));
+        assert!(!is_cache(""));
     }
 }
