@@ -211,15 +211,23 @@ pub(crate) struct Play {
     /// is 1707x960.
     #[arg(long = "s-1440")]
     s_1440: bool,
-    /// 1440: output and scene 2560x1440; 1080to1440: scene 1920x1080
-    /// upscaled by the title; 4k: the stock 3840x2160 output.
+    /// The Series X profile's picture. 1440: 2560x1440 (the scene is the upscaler's
+    /// mode's share of it, see `--dlss`); 1080to1440: the same picture from a
+    /// 1920x1080 scene upscaled by the title (only with no upscaler: `--dlss off`,
+    /// no `--fsr`); 4k: the stock 3840x2160 output.
     #[arg(long, default_value = "1440", value_parser = RESOLUTIONS)]
     res: String,
-    /// DLSS in place of the title's upscaling (needs NVIDIA's files).
+    /// NVIDIA DLSS in place of the title's upscaling (RTX cards; `victory get-dlss`
+    /// fetches NVIDIA's files). The mode is the scene's share of the picture's width
+    /// and height: dlaa all of it, quality 67 %, balanced 58 %, performance 50 %,
+    /// ultraperformance 33 % (smaller: faster, softer). off: the title's own upscaling.
+    /// With `--series-s`, dlaa (and `--fsr native`) stops the title at its start, so
+    /// quality is used there.
     #[arg(long, default_value = "quality", value_parser = DLSS_MODES)]
     dlss: String,
-    /// DLSS frame generation on from the start: frames shown for each one
-    /// rendered, 2 to 6. Without it, it is off (see `--framegen-ready`).
+    /// Frame generation on from the start: frames shown for each one rendered, 2 to 6
+    /// (AMD FSR 3: 2 at most). Which one: `--fg-type`. It needs an upscaler, `--dlss`
+    /// or `--fsr`. Without it, it is off (see `--framegen-ready`).
     #[arg(long, value_parser = clap::value_parser!(u32).range(2..=6))]
     framegen: Option<u32>,
     /// Frame generation made ready but off at the start, so that the F1 menu
@@ -231,16 +239,19 @@ pub(crate) struct Play {
     /// (The default now; still taken.)
     #[arg(long)]
     no_framegen_ready: bool,
-    /// Which frame generation: auto (DLSS frame generation where the card has
-    /// it, RTX 40 and later, else AMD FSR 3), dlss, fsr, or experimental fsr4 (2X at most).
-    /// FSR 4 can use the SDK's PC FidelityFX upscaler. FSR 3
-    /// needs AMD's FidelityFX DLLs (`VICTORY_FIDELITYFX_DIR`, else a
-    /// `fidelityfx` folder beside this program) and, on Series X, DLSS.
+    /// Which frame generation `--framegen` turns on. auto: NVIDIA's DLSS frame
+    /// generation where the card has it (RTX 40 and later), else AMD FSR 3; dlss:
+    /// NVIDIA's only (needs `--dlss`); fsr: AMD FSR 3 on any card, 2X at most, on
+    /// DLSS's upscaling or on `--fsr`'s; fsr4: experimental AMD FSR 4 on AMD's own
+    /// upscaler (2X at most; Radeon RX 9000 class). AMD's files: `victory get-fsr`
+    /// (`VICTORY_FIDELITYFX_DIR`, else a `fidelityfx` folder beside this program).
     #[arg(long, default_value = "auto", value_parser = FG_TYPES)]
     fg_type: String,
     /// Experimental: AMD's own upscaler (FSR, from AMD's FidelityFX files) in place of
     /// DLSS and of the title's upscaling, with the scene at this mode's share of the
-    /// picture (`VICTORY_PC_FSR=1`). It runs on any card, and AMD FSR 3 frame generation
+    /// picture (`VICTORY_PC_FSR=1`): native all of it, then as `--dlss`'s modes, quality
+    /// 67 %, balanced 58 %, performance 50 %, ultraperformance 33 %. off: not used.
+    /// It runs on any card, and AMD FSR 3 frame generation
     /// (`--framegen 2`) then needs no DLSS: for Radeon, Arc and GTX cards. `--dlss` is
     /// left out with it. `victory get-fsr` fetches AMD's files.
     #[arg(long, default_value = "off", value_parser = FSR_MODES)]
@@ -442,14 +453,19 @@ fn small_card(series_s: bool, framegen: bool) -> Vec<(&'static str, &'static str
 /// The settings of a start and whether it is the Series S profile: the
 /// options, what the menu saved over them (`menu`), `--set` over both.
 /// `streamline`: the folder with NVIDIA's files, if there is one.
-fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (BTreeMap<String, String>, bool) {
+/// The console profile, the DLSS mode and the Series S scene's height asked for, by the
+/// options and by what the F1 menu saved, and whether the Series S profile was asked for a
+/// scene as large as its picture (DLSS's dlaa, `--fsr native`, the menu's 1920x1080 row).
+/// That stops the title at its start (0x80000003 at +0x2219650: five of five starts on
+/// 2026-11-30, with DLSS and with AMD's upscaler, and on the build before `--fsr` too), so
+/// quality, the game's own 1280x720, is what is answered in its place.
+fn scene<'a>(o: &'a Play, menu: &'a [(String, String)]) -> (bool, &'a str, &'a str, bool) {
     let saved = |k: &str| menu.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
     let series_s = saved("VICTORY_MENU_CONSOLE").map_or(o.series_s, |c| c == "series-s");
-    let res = saved("VICTORY_MENU_RES").filter(|r| RESOLUTIONS.contains(r)).unwrap_or(&o.res);
     let mut dlss = saved("VICTORY_MENU_DLSS").filter(|d| DLSS_MODES.contains(d)).unwrap_or(&o.dlss);
     // Series S picture: the scene's size, which with DLSS on is its mode (the menu keeps the
     // two matched); not saved yet, it is the DLSS mode's.
-    let s_res = saved("VICTORY_MENU_S_RES")
+    let mut s_res = saved("VICTORY_MENU_S_RES")
         .and_then(|r| S_SIZES.iter().find(|(h, _)| *h == r))
         .or_else(|| S_SIZES.iter().find(|(_, m)| *m == dlss))
         .map_or("720", |(h, _)| *h);
@@ -459,6 +475,19 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     {
         dlss = *mode;
     }
+    // (`--set VICTORY_S_FULL_SCENE=1`: left as asked, for a PC where it does run.)
+    let replace = series_s && !o.more.iter().any(|m| m.replace(' ', "") == "VICTORY_S_FULL_SCENE=1");
+    let full = replace && if o.fsr == "off" { dlss == "dlaa" } else { o.fsr == "native" };
+    if replace && dlss == "dlaa" {
+        (dlss, s_res) = ("quality", "720");
+    }
+    (series_s, dlss, s_res, full)
+}
+
+fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (BTreeMap<String, String>, bool) {
+    let saved = |k: &str| menu.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    let (series_s, dlss, s_res, s_full) = scene(o, menu);
+    let res = saved("VICTORY_MENU_RES").filter(|r| RESOLUTIONS.contains(r)).unwrap_or(&o.res);
     // 0: off; 2 to 6: that many frames shown for each one rendered (1, from an older file: 2).
     let (mut framegen, mut times) = (o.framegen.is_some(), o.framegen.unwrap_or(2));
     if let Some(saved) = saved("VICTORY_MENU_FRAMEGEN") {
@@ -471,7 +500,12 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     let fg_type = saved("VICTORY_MENU_FG_TYPE").filter(|t| FG_TYPES.contains(t)).unwrap_or(&o.fg_type);
     // AMD's own upscaler in DLSS's place: asked for (`--fsr`), or with FSR 4 (upstream).
     let fsr4 = fg_type == "fsr4";
-    let fsr_mode = Some(o.fsr.as_str()).filter(|m| *m != "off").map(|m| if m == "native" { "dlaa" } else { m });
+    // (`native` on the Series S profile: quality, see `scene`.)
+    let fsr_mode = Some(o.fsr.as_str()).filter(|m| *m != "off").map(|m| match m {
+        "native" if s_full => "quality",
+        "native" => "dlaa",
+        m => m,
+    });
     let pc_fsr = fsr4 || fsr_mode.is_some();
     let fps = saved("VICTORY_MENU_FPS")
         .and_then(|f| f.parse::<u32>().ok())
@@ -1072,6 +1106,13 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
     }
     let streamline = streamline_dir(&here);
     let (mut s, series_s) = settings(o, &menu, streamline.as_deref());
+    if scene(o, &menu).3 {
+        println!(
+            "note           the Series S profile with the scene as large as the picture (DLSS's dlaa, --fsr native, \
+             F1's 1920x1080) stops the title at its start: quality (1280x720) is used in its place \
+             (--set VICTORY_S_FULL_SCENE=1: as asked all the same)"
+        );
+    }
     // Mouse and keyboard (F1, MOUSE AND KEYBOARD; ItsMK1/VIctory-MnK-patches, GPL-3.0): the
     // bindings in `bindings.ini` here, written with the defaults the first time; a
     // VICTORY_MNK_BINDINGS already set (--set) names another file.
@@ -1421,6 +1462,45 @@ mod tests {
     }
 
     #[test]
+    fn the_series_s_profile_is_not_given_a_scene_as_large_as_its_picture() {
+        let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).cloned();
+        let mode = |o: &Play, menu: &[(String, String)], dir: Option<&Path>| get(&settings(o, menu, dir).0, "VICTORY_DLSS_MODE");
+        let x = Some(Path::new("x"));
+        // DLSS's dlaa: quality, and the menu shows 720.
+        let mut o = options();
+        (o.series_s, o.dlss) = (true, "dlaa".to_owned());
+        assert!(scene(&o, &[]).3);
+        let (s, _) = settings(&o, &[], x);
+        assert_eq!(get(&s, "VICTORY_DLSS_MODE").as_deref(), Some("quality"));
+        assert_eq!(get(&s, "VICTORY_MENU_S_RES").as_deref(), Some("720"));
+        // The menu's saved 1920x1080 row, whatever the option says.
+        o.dlss = "performance".to_owned();
+        let menu = parse_menu("VICTORY_MENU_S_RES=1080\r\n");
+        assert!(scene(&o, &menu).3);
+        assert_eq!(mode(&o, &menu, x).as_deref(), Some("quality"));
+        // AMD's upscaler at native: quality too.
+        o.fsr = "native".to_owned();
+        assert!(scene(&o, &[]).3);
+        assert_eq!(mode(&o, &[], None).as_deref(), Some("quality"));
+        // Asked for all the same (`--set VICTORY_S_FULL_SCENE=1`): as asked.
+        o.more = vec!["VICTORY_S_FULL_SCENE=1".to_owned()];
+        assert!(!scene(&o, &[]).3);
+        assert_eq!(mode(&o, &[], None).as_deref(), Some("dlaa"));
+        o.more.clear();
+        // Other modes, and the Series X profile at dlaa or native, are left as asked.
+        o.fsr = "performance".to_owned();
+        assert!(!scene(&o, &[]).3);
+        assert_eq!(mode(&o, &[], None).as_deref(), Some("performance"));
+        let mut o = options();
+        o.fsr = "native".to_owned();
+        assert!(!scene(&o, &[]).3);
+        assert_eq!(mode(&o, &[], None).as_deref(), Some("dlaa"));
+        (o.fsr, o.dlss) = ("off".to_owned(), "dlaa".to_owned());
+        assert!(!scene(&o, &[]).3);
+        assert_eq!(mode(&o, &[], x).as_deref(), Some("dlaa"));
+    }
+
+    #[test]
     fn amd_s_upscaler_takes_dlss_s_place_and_fsr_3_frame_generation_needs_no_dlss() {
         let mut o = options();
         o.fsr = "performance".to_owned();
@@ -1521,9 +1601,9 @@ VICTORY_MENU_S_RES=360
 "), Some(Path::new("x")));
         assert_eq!(get(&s, "VICTORY_DLSS_MODE").as_deref(), Some("ultraperformance"));
         assert_eq!(get(&s, "VICTORY_MENU_S_RES").as_deref(), Some("360"));
-        // DLAA is 1080
+        // DLAA would be 1080, which stops the title at its start: quality, 720
         let (s, _) = settings(&options(), &s_menu("VICTORY_MENU_DLSS=dlaa\r\n"), Some(Path::new("x")));
-        assert_eq!((get(&s, "VICTORY_DLSS_MODE").as_deref(), get(&s, "VICTORY_MENU_S_RES").as_deref()), (Some("dlaa"), Some("1080")));
+        assert_eq!((get(&s, "VICTORY_DLSS_MODE").as_deref(), get(&s, "VICTORY_MENU_S_RES").as_deref()), (Some("quality"), Some("720")));
         // without DLSS (off, or no NVIDIA files): the game's 720, never the title's FidelityFX path
         for (more, dir) in [("VICTORY_MENU_DLSS=off\r\nVICTORY_MENU_S_RES=540\r\n", Some(Path::new("x"))), ("VICTORY_MENU_S_RES=540\r\n", None)] {
             let (s, _) = settings(&options(), &s_menu(more), dir);

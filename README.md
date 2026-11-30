@@ -24,7 +24,7 @@ change in the game, and keeps what holds.
 | **Speed** | On an RTX 3090 Ti with a Ryzen 9 9950X3D: **33 to 34** frames a second rendered and **66 to 68** shown at 2560x1440; **38 to 39** at 1920x1080 on the Series S profile. [The table](#frame-rates) has the scenes. |
 | **Picture** | Characters, hair, clothes, textures, sky, sun and shadows are drawn. Mirrors reflect. On an NVIDIA card no shader of the title is left untranslated. |
 | **Light** | The title's own ray tracing does not run fast enough yet. An estimate stands in for bounce light and reflections: rooms are lit, reflections are blurry. |
-| **Upscaling and frames** | DLSS upscaling and frame generation on every RTX card (20, 30, 40, 50). The frames in between are made by AMD FSR 3, built in: it is what the numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. For cards without DLSS (Radeon, Arc, GTX), `--fsr <mode>` puts AMD's own upscaler in DLSS's place and FSR 3 frame generation runs on it: experimental, and measured here with DLSS left out on the RTX card, not on a Radeon yet. [Quick start](#quick-start) has the commands. |
+| **Upscaling and frames** | DLSS upscaling and frame generation on every RTX card (20, 30, 40, 50). The frames in between are made by AMD FSR 3, built in: it is what the numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. For cards without DLSS (Radeon, Arc, GTX), `--fsr quality` (or another mode: [launch options](#launch-options)) puts AMD's own upscaler in DLSS's place and FSR 3 frame generation runs on it: experimental, and measured here with DLSS left out on the RTX card, not on a Radeon yet. [Quick start](#quick-start) has the commands. |
 | **Input** | A controller, or keyboard and mouse: the mouse aims the camera directly (no stick in between), a PC key layout, and the game's prompts show the keys you press. |
 | **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention) and an SSD. **A card with 8 GB works** on the Series S profile (measured by the owners of an RTX 4060 Ti and a Radeon RX 6600). **32 GB of RAM runs the heaviest settings at full speed; 16 GB runs the Series S profile** if the page file is large enough (both on stand-ins). [What it needs](#what-it-needs) has the numbers. |
 | **Memory** | Once a scene has loaded the game holds **6 to 16 GB** in memory where it held 40 (about 11 GB of it is the title's own, as on the console): what it does not touch is handed back to Windows, by its size and at once when the PC runs short. On by default on every PC; `--keep-memory` turns it off. All of it goes back the moment the game closes. [docs/memory.md](docs/memory.md). |
@@ -76,8 +76,10 @@ target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s 
 
 **Frame generation without DLSS: Radeon, Arc, GTX** (experimental, 30
 November). FSR 3 frame generation needs an upscaler that hands it the scene's
-depth and motion. `--fsr <mode>` puts AMD's own upscaler (FSR, from the same
-FidelityFX files) in DLSS's place, on any card:
+depth and motion. `--fsr` with a mode (`native`, `quality`, `balanced`,
+`performance` or `ultraperformance`: the scene's size, as for DLSS, in the
+table under [launch options](#launch-options)) puts AMD's own upscaler (FSR,
+from the same FidelityFX files) in DLSS's place, on any card:
 
 ```powershell
 target\release\victory.exe get-fsr      # once: AMD's files, from AMD's GitHub (about 85 MB)
@@ -145,7 +147,7 @@ monitor's refresh rate.
 - Nothing is written into your game folder: caches, saves, settings and logs
   are under `%LOCALAPPDATA%\victory`.
 
-Other ways to run it:
+Other ways to run it (every option and its values: [launch options](#launch-options)):
 
 | | |
 |---|---|
@@ -168,6 +170,88 @@ this is built on. Their files are
 NVIDIA's and AMD's, under their licences, fetched from their own GitHub by
 `victory.exe get-dlss` and `get-fsr` and never part of this repository;
 [docs/dlss.md](docs/dlss.md) has the details.
+
+### Launch options
+
+Everything `play` takes, with every value each option accepts.
+`victory.exe play --help` prints the same list. **Bold** is what you get when
+the option is left out.
+
+| Option | Values | What it does |
+|---|---|---|
+| `--series-s` | none | The Series S profile: a 1920x1080 picture from a 1280x720 scene. Faster and softer. Left out, it is the Series X profile: sharper, slower. |
+| `--res` | **`1440`**, `1080to1440`, `4k` | Series X profile only. `1440`: a 2560x1440 picture. `1080to1440`: the same picture from a 1920x1080 scene that the game upscales itself; it counts only with no upscaler on (`--dlss off`, no `--fsr`). `4k`: the console's own 3840x2160 picture. |
+| `--s-1440` | none | With `--series-s`: a 2560x1440 picture in place of 1920x1080. Experimental, and only with `--dlss performance`: another scene size stops the title at its start. |
+| `--dlss` | `off`, `dlaa`, **`quality`**, `balanced`, `performance`, `ultraperformance` | NVIDIA DLSS makes the picture from a smaller scene (RTX cards; `get-dlss` fetches its files). The mode is how small the scene is: see the next table. `off`: the game's own upscaling. On a card without DLSS it is off whatever is asked. |
+| `--fsr` | **`off`**, `native`, `quality`, `balanced`, `performance`, `ultraperformance` | Experimental. AMD's FSR makes the picture in DLSS's place, on any card (`get-fsr` fetches its files). The modes are DLSS's, with `native` for `dlaa`. Anything but `off` leaves DLSS out. Every mode was run here on both profiles on 30 November. |
+| `--framegen` | `2`, `3`, `4`, `5`, `6`; left out: **off** | Frame generation: how many frames are shown for each one rendered. It needs an upscaler (`--dlss` or `--fsr`); without one it is taken and does nothing. AMD FSR 3 shows 2 at most, whatever is asked. |
+| `--fg-type` | **`auto`**, `dlss`, `fsr`, `fsr4` | Which frame generation `--framegen` turns on. `auto`: NVIDIA's DLSS frame generation where the card has it (RTX 40 and 50), AMD FSR 3 everywhere else. `dlss`: NVIDIA's only (needs `--dlss`). `fsr`: AMD FSR 3 on any card. `fsr4`: AMD FSR 4, experimental, for the Radeon RX 9000 series; it has not run here. |
+| `--framegen-ready` | none | Frame generation loaded but off at the start, so that F1 can switch it on while you play. Not the default, because ready-but-off cost an RTX 5070 Ti frames (14 a second against 20). |
+| `--fps` | `1` to `1000`; **`1000`** is no cap | Frames a second at most. `30` is the game's own rate. |
+| `--smooth` | none | Even frames: the rate follows what the scene holds, so frames wait for their turn instead of coming as they are made. A little slower than uncapped, and steadier. `--fps` still caps it. |
+| `--native-mouse` | none | The mouse aims the camera directly, with no stick in between ([keyboard and mouse](#keyboard-and-mouse)). |
+| `--keys` | `pc`, or `pc,G=Y,Space=A` | A key layout in place of a controller; single keys may follow the layout's name. |
+| `--keep-memory` | none | Leaves the game's untouched memory with it. Left out, that memory is handed back to Windows (6 to 16 GB in use where it was 40): [docs/memory.md](docs/memory.md). |
+| `--card-mb` | a number of MB; `0`: not looked for | The graphics card's own memory, for the settings a small card starts with (under 9,000: an 8 GB card). Found out by itself unless given. |
+| `--preload` | none | Makes every shader before the game starts (15 to 20 minutes, once). |
+| `--set` | `NAME=VALUE`, as often as needed | Adds or overrides one of the layer's switches: `--set VICTORY_X=1`. |
+
+**The modes of `--dlss` and `--fsr`.** The mode is the scene's share of the
+picture's width and height. A smaller scene is faster and softer.
+
+| Mode | Scene's share | Series S profile (1920x1080 picture) | Series X profile (2560x1440 picture) |
+|---|---|---|---|
+| `dlaa` (`--dlss`), `native` (`--fsr`) | all of it | not there: `quality` is used (below) | 2560x1440: 24.6 |
+| `quality` | 67 % | 1280x720: 36.5 to 37.7 | 1706x960: 31.4 |
+| `balanced` | 58 % | 1113x626: 39.0 | 1484x835: 33.2 |
+| `performance` | 50 % | 960x540: 39.8 | 1280x720: 34.3 and 34.5 |
+| `ultraperformance` | 33 % | 640x360: 41.4 | 853x480: 37.5 |
+
+The numbers are frames a second rendered with `--fsr <mode> --framegen 2`
+(twice that shown) in the prologue's cell on the RTX 3090 Ti, DLSS left out,
+on 30 November: one run each, three and two for the two ranges. They move
+little from mode to mode because this scene is held by the processor's work
+for each frame, not by the number of pixels; on a slower card the modes are
+further apart. With no frame generation `--fsr quality` gave 38.3 on the
+Series S profile and `--fsr performance` 37.2 on Series X.
+
+On the Series S profile a scene as large as the picture (`--dlss dlaa`,
+`--fsr native`, F1's 1920x1080 row) stops the title at its start: five of
+five starts here, with either upscaler. The launcher uses `quality` there
+and says so (`--set VICTORY_S_FULL_SCENE=1` if you want it tried as asked).
+
+**Which upscaler goes with which frame generation.** One upscaler makes the
+picture (DLSS or FSR, never both), and frame generation is chosen apart from
+it:
+
+| Upscaler | Frame generation | Options | Cards | Where it stands |
+|---|---|---|---|---|
+| DLSS | none | `--dlss quality` | RTX | what `play` does with nothing added |
+| DLSS | AMD FSR 3 | `--dlss performance --framegen 2 --fg-type fsr` | every RTX | measured here: 33 rendered, 66 to 68 shown on the Series X profile |
+| DLSS | NVIDIA DLSS | `--dlss quality --framegen 2 --fg-type dlss` | RTX 40 and 50; RTX 20 and 30 with MFG Unlocker | measured here only with the mod |
+| AMD FSR | none | `--fsr quality` | any | experimental; measured here: 38.3 (Series S, `quality`), 37.2 (Series X, `performance`) |
+| AMD FSR | AMD FSR 3 | `--fsr quality --framegen 2` | any | experimental: measured here on the RTX card with DLSS left out, not on a Radeon yet |
+| AMD FSR | AMD FSR 4 | `--framegen 2 --fg-type fsr4` | Radeon RX 9000 | from upstream; it has not run here |
+| AMD FSR | NVIDIA DLSS | none | none | not offered: the launcher sets NVIDIA's frame generation up only together with DLSS |
+| the game's own (`--dlss off`) | any | none | any | no frame generation: `--framegen` is taken and does nothing |
+
+**The other commands** (each once; `play` offers the first two by itself when
+they are needed):
+
+| Command | What it fetches or does |
+|---|---|
+| `victory.exe get-dlss` | NVIDIA's DLSS and frame generation files, from NVIDIA's GitHub (about 70 MB) |
+| `victory.exe get-fsr` | AMD's FSR files, from AMD's GitHub (about 85 MB): FSR 3 frame generation and the upscaler for `--fsr` |
+| `victory.exe get-mfg` | MFG Unlocker, someone else's mod (about 5 MB): DLSS frame generation on RTX 20 and 30 |
+| `victory.exe get-d3d12` | Microsoft's newer Direct3D 12 runtime (about 22 MB), for Windows 10; `play` does it by itself where needed |
+| `victory.exe preload <game folder>` | every shader made ahead, as `play --preload` does |
+
+**The F1 menu wins over these options.** What you choose in F1 (console
+profile, picture size, DLSS mode, frame generation and its type, frame rate
+cap) is saved in `%LOCALAPPDATA%\victory\victory-settings.txt` and is used on
+every later start, whatever the command line says. If an option seems to do
+nothing, look in F1 first, or delete that file to start from the options
+again. `--fsr` and `--set` are not in the menu and always count.
 
 ### Keyboard and mouse
 

@@ -673,6 +673,31 @@ may do more in the open world, where owners of 8 GB cards see textures wait,
 which the scripted run here does not reach: it is kept on the branch
 `texture-max` (`play --texture-max 1024`) for whoever can measure there.
 
+28. **Every option of `play` and its values in the README; the Series S
+    profile no longer starts with a scene as large as its picture** (30
+    November). The README said `--fsr <mode>` without saying what a mode
+    is. It now has a section, "Launch options": each option with every value
+    it takes, the modes of `--dlss` and `--fsr` with the scene's size on
+    each profile, which upscaler goes with which frame generation, the
+    other commands, and that what the F1 menu saved wins over the command
+    line. `play --help` spells the modes out too. For that table every
+    `--fsr` mode was run on both profiles with FSR 3 frame generation (the
+    cell, RTX 3090 Ti, DLSS left out; rendered frames a second): Series S
+    quality 36.5 to 37.7, balanced 39.0, performance 39.8, ultra performance
+    41.4; Series X at 2560x1440 native 24.6, quality 31.4, balanced 33.2,
+    performance 34.3 and 34.5, ultra performance 37.5; and AMD's upscaler
+    with no frame generation, 38.3 (Series S, quality) and 37.2 (Series X,
+    performance). One did not run: on the Series S profile `--fsr native`
+    stopped the title at its start, 0x80000003 at +0x2219650, three of
+    three starts, and so did `--dlss dlaa` there, on this build and on the
+    one before `--fsr` (36f19a2c), although the F1 menu offers it as
+    "1920X1080 (DLAA)". The launcher now answers quality (1280x720, the
+    game's own scene) wherever the Series S profile is asked for the full
+    size, by an option or by the saved menu, and prints a line saying so;
+    `--set VICTORY_S_FULL_SCENE=1` leaves it as asked, for a PC where it
+    does run. The menu still lists the row; choosing it gives 720 at the
+    next start. Why the title stops there was not looked into.
+
 Tried on 28 November and left out, for no gain measured: asking the write
 tracker about a submission's memory on a helper thread beside its start
 (view memory and the kernel's part), reading the pages' last writes with no
