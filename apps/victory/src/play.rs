@@ -251,12 +251,16 @@ pub(crate) struct Play {
     /// still caps it. Title build 1.0.2.1.
     #[arg(long)]
     smooth: bool,
-    /// Leave the game's memory with it until the PC runs short. Without this option the
-    /// part it does not touch is handed back to Windows whenever the game holds more than
-    /// 20 GB (two fifths of the PC's memory on a smaller PC; `VICTORY_TRIM_SET_MB`): 6 to
-    /// 16 GB in memory where it was 40. Windows keeps what it is handed in memory until
-    /// something else wants the room, so nothing is written to disk while there is memory
-    /// to spare. It waits while the display driver makes pipelines.
+    /// Experimental, for a PC short of memory (`VICTORY_LOW_MEMORY=1`): the part of the
+    /// game's memory it does not touch is handed back to Windows when the PC runs short
+    /// and whenever the game holds more than two fifths of the PC's memory (20 GB at most):
+    /// 6 to 16 GB in memory where it was 40. On by itself where less than 48 GB is
+    /// installed; a PC with more has room for the game and is left alone unless this is
+    /// given. It waits while the display driver makes pipelines.
+    #[arg(long, conflicts_with = "keep_memory")]
+    low_memory: bool,
+    /// Never hand the game's memory back, on a PC with little memory either
+    /// (`VICTORY_LOW_MEMORY=0`).
     #[arg(long)]
     keep_memory: bool,
     /// The graphics card's own memory in MB, for the settings a card with little of it
@@ -533,8 +537,11 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     if o.smooth {
         s.insert("VICTORY_PACE".to_owned(), "1".to_owned());
     }
-    if !o.keep_memory {
-        s.insert("VICTORY_TRIM_SET_MB".to_owned(), "auto".to_owned());
+    // (Neither: by the memory installed, which the layer reads.)
+    if o.low_memory {
+        s.insert("VICTORY_LOW_MEMORY".to_owned(), "1".to_owned());
+    } else if o.keep_memory {
+        s.insert("VICTORY_LOW_MEMORY".to_owned(), "0".to_owned());
     }
     for (k, v) in o.more.iter().filter_map(|m| m.split_once('=')) {
         s.insert(k.trim().to_owned(), v.trim().to_owned());
@@ -1153,6 +1160,9 @@ fn restart_args(o: &Play, exe: &Path) -> String {
     if o.smooth {
         args.push("--smooth".to_owned());
     }
+    if o.low_memory {
+        args.push("--low-memory".to_owned());
+    }
     if o.keep_memory {
         args.push("--keep-memory".to_owned());
     }
@@ -1194,6 +1204,7 @@ mod tests {
             native_mouse: false,
             keys: None,
             smooth: false,
+            low_memory: false,
             keep_memory: false,
             card_mb: Some(0),
             more: Vec::new(),
@@ -1240,15 +1251,19 @@ mod tests {
         let line = restart_args(&o, Path::new("x.exe"));
         assert!(line.contains("--smooth") && line.contains("--card-mb 8100"), "{line}");
         assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_PACE").as_deref(), Some("1"));
-        // The game's untouched memory is handed back by its size unless it is to keep it.
-        assert!(!line.contains("--keep-memory"), "{line}");
-        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_TRIM_SET_MB").as_deref(), Some("auto"));
-        o.keep_memory = true;
-        assert!(restart_args(&o, Path::new("x.exe")).contains("--keep-memory"));
+        // Low-memory mode is the layer's to choose by the memory installed unless one of the
+        // two options says.
+        assert!(!line.contains("--keep-memory") && !line.contains("--low-memory"), "{line}");
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_LOW_MEMORY"), None);
         assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_TRIM_SET_MB"), None);
-        o.keep_memory = false;
-        o.more.push("VICTORY_TRIM_SET_MB=30000".to_owned());
-        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_TRIM_SET_MB").as_deref(), Some("30000"));
+        o.low_memory = true;
+        assert!(restart_args(&o, Path::new("x.exe")).contains("--low-memory"));
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_LOW_MEMORY").as_deref(), Some("1"));
+        (o.low_memory, o.keep_memory) = (false, true);
+        assert!(restart_args(&o, Path::new("x.exe")).contains("--keep-memory"));
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_LOW_MEMORY").as_deref(), Some("0"));
+        o.more.push("VICTORY_LOW_MEMORY=1".to_owned());
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_LOW_MEMORY").as_deref(), Some("1"));
     }
 
     #[test]
