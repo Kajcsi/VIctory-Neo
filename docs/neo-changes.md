@@ -631,6 +631,48 @@ switch (nothing pinned: 34.8; as shipped: 39.4).
     while the display driver makes pipelines made a launch that stands still
     more likely, and the wait that avoids it has few runs behind it yet.
 
+27. **Frame generation without DLSS: `play --fsr <mode>`** (30 November;
+    experimental). FSR 3 frame generation ran only together with DLSS here,
+    so a Radeon, an Arc or a GTX had none (issue 10). Two things from other
+    trees change that. Upstream's c2717306 (AwkGrep256, after Marvisak's pull
+    request 2751 there) serves the title's FidelityFX calls with AMD's own
+    upscaler for PCs (`amd_fidelityfx_upscaler_dx12.dll`), for FSR 4 frame
+    generation on the Series X profile: carried as it is (`--fg-type fsr4`;
+    FSR 4 needs a card whose driver gives it, and was not run here).
+    caiocpl/victory-low-end runs FSR 3 frame generation on that upscaler on a
+    Radeon RX 7600. Neo's own part joins the two: with `VICTORY_PC_FSR=1`
+    the layer no longer holds FSR 3 frame generation back for want of DLSS,
+    makes it ready once the upscaler has loaded, and takes the title's
+    FidelityFX path at the mode's scale on the Series S profile too, as it
+    does for DLSS (`VICTORY_PC_FSR_S=0`: not). `victory play --fsr
+    <native|quality|balanced|performance|ultraperformance>` asks for it and
+    leaves DLSS out; `get-fsr` fetches the upscaler with AMD's other two
+    files (85 MB in all, checked against the SHA-256 of the copies tested;
+    the first-start offer for FSR 3 with DLSS still fetches only its two).
+    Where DLSS runs, nothing changes: the upscaler is used only when DLSS
+    does not run. Measured on the RTX 3090 Ti in the cell, DLSS left out as
+    a stand-in for a card without it, two runs each (one by switches, one by
+    `--fsr`): 2560x1440 from 1280x720, 34.3 and 34.5 frames a second
+    rendered, 69 shown (DLSS with FSR 3 on the same builds: 33.2 and 33.1);
+    Series S profile at the quality scale, 36.5 and 37.3, 73 to 75 shown
+    (DLSS: 37.0). No errors, nothing stood still, and in the cell a part of
+    a screenshot differs from the DLSS run's by 16 levels at most (two DLSS
+    runs differ by up to 22). Not run on a Radeon or an Arc: that is the next thing to
+    find out, from their owners. The F1 menu still shows DLSS as off and the
+    Series S scene as 720 with it, whatever `--fsr` set.
+
+Tried on 30 November and left out, for no gain measured: **a cap on the size
+of textures on the card** (`VICTORY_TEXTURE_MAX`, from caiocpl/victory-low-end,
+there after hexnomad, RAZDA4A and Belobug: the largest levels of a colour
+texture are not kept on the card). In the prologue's cell on the stand-in for
+an 8 GB card: without it 38.7 frames a second with 6,135 MB of the card in
+use; capped at 1024 texels, 38.5 and 6,219 MB (94 copies capped, about 213 MB
+left out); at 2048, 38.3 and 6,317 MB (no copy capped). The texture queue
+fills the card's room with other textures either way, and as many waited. It
+may do more in the open world, where owners of 8 GB cards see textures wait,
+which the scripted run here does not reach: it is kept on the branch
+`texture-max` (`play --texture-max 1024`) for whoever can measure there.
+
 Tried on 28 November and left out, for no gain measured: asking the write
 tracker about a submission's memory on a helper thread beside its start
 (view memory and the kernel's part), reading the pages' last writes with no

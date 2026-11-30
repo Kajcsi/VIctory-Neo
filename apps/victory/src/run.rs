@@ -131,20 +131,32 @@ pub fn run(
         && !available.dlss
         && std::env::var("VICTORY_PC_FSR").as_deref() == Ok("1")
         && victory_hle::modules::fidelityfx::init_pc(&asked.fidelityfx_dir);
-    let pc_fg4 = pc_fsr && asked.fsr_framegen
-        && victory_hle::streamline::enable_host_fsr4(&asked.fidelityfx_dir);
+    victory_hle::streamline::host_upscaler(pc_fsr);
+    let pc_fg = pc_fsr && asked.fsr_framegen
+        && victory_hle::streamline::enable_host_framegen(&asked.fidelityfx_dir);
     // `VICTORY_FSR_PATH=1`: the title's FidelityFX path at VICTORY_DLSS_MODE's
     // scale with its own FidelityFX upscaling (no Streamline): DLSS's
     // comparison, and on Series X what that path alone looks like.
     let fsr_path = std::env::var_os("VICTORY_FSR_PATH").is_some_and(|v| v == "1");
     // (FSR 3 frame generation reads the upscaling's inputs as DLSS Frame
     // Generation does: the title renders through its FidelityFX path too.)
-    // Series S keeps its established title dimensions. Series X uses the
-    // existing startup scale patch only when the host upscaler passed preflight.
-    let pc_mode = pc_fsr && matches!(console, Console::SeriesX);
+    // Series X uses the existing startup scale patch only when the host
+    // upscaler passed preflight. Series S keeps its established title
+    // dimensions with FSR 4 (upstream c2717306); with FSR 3 frame generation
+    // or the upscaler alone it takes the title's FidelityFX path at the
+    // mode's scale too, as it does for DLSS (`VICTORY_PC_FSR_S=0`: not).
+    let pc_s = !victory_hle::streamline::fsr4_requested()
+        && std::env::var("VICTORY_PC_FSR_S").as_deref() != Ok("0");
+    let pc_mode = pc_fsr && (matches!(console, Console::SeriesX) || pc_s);
     let upscaler = (available.dlss || available.framegen || available.fsr_framegen || pc_mode || fsr_path).then_some(asked.mode);
     if pc_fsr {
-        println!("upscaling      PC FidelityFX; experimental FSR 4 frame generation {}", if pc_fg4 { "requested" } else { "off" });
+        let fg = match (pc_fg, victory_hle::streamline::fsr4_requested()) {
+            (true, true) => "experimental FSR 4 frame generation requested",
+            (true, false) => "FSR 3 frame generation ready (experimental without DLSS)",
+            (false, _) if asked.fsr_framegen => "frame generation off (AMD's files did not load: see the log)",
+            (false, _) => "frame generation off",
+        };
+        println!("upscaling      PC FidelityFX (AMD's own upscaler, no DLSS); {fg}");
     }
     // What this card does for frame generation (also on the picture for the first seconds).
     for (i, line) in victory_hle::streamline::notice_at_start().iter().enumerate() {
