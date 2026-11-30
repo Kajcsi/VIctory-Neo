@@ -624,6 +624,7 @@ fn sweep() {
     }
     #[cfg(feature = "diagnostics")]
     crate::book::check();
+    let began = std::time::Instant::now();
     crate::residency::refresh();
     if crate::residency::pressured() {
         trim_spare_uploads();
@@ -631,9 +632,30 @@ fn sweep() {
     }
     crate::pool::room(host().and_then(|h| h.video_memory()));
     crate::pipeline::trim_library();
+    let parts = [0; 3].map(|_| std::time::Instant::now());
     crate::shadow::let_go_idle();
+    let shadows = parts[0].elapsed();
     crate::texture::let_go_idle();
+    let textures = parts[0].elapsed();
     crate::resource::let_go_idle();
+    // A sweep that held a frame up says so (the long frames' lines are of the same target):
+    // it runs before a submission starts, on the thread the frame waits for.
+    let took = began.elapsed();
+    if took.as_millis() >= 8 {
+        static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if SAID.fetch_add(1, Ordering::Relaxed) < 200 {
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+            tracing::info!(
+                target: "victory_gpu::long_frame",
+                "the sweep of every second took {:.1} ms on the submitting thread: {:.1} before the three lettings-go (the PC's memory asked, blocks, the pipeline library), {:.1} copies of title memory, {:.1} staging of textures, {:.1} host copies of textures",
+                ms(took),
+                ms(parts[0] - began),
+                ms(shadows),
+                ms(textures - shadows),
+                ms(took - (parts[0] - began) - textures)
+            );
+        }
+    }
 }
 
 /// The number of the newest submission begun, and of the newest of which all
