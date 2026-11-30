@@ -134,6 +134,7 @@ Other ways to run it:
 | `victory.exe play <exe> --series-s --s-1440 --dlss performance` | experimental: the Series S profile with a 2560x1440 picture (38 here, 34 and 68 with frame generation). Only with DLSS Performance: another scene size stops the title at its start |
 | `victory.exe play <exe> --res 1080to1440` | Series X, scene at 1920x1080 (26 here) |
 | `victory.exe play <exe> --series-s --fps 30` | the title's own frame rate |
+| `victory.exe play <exe> --res 1440 --dlss performance --smooth` | even frames: the rate follows what the scene holds |
 | `victory.exe play <exe> --series-s --set VICTORY_MOUSE_CAPTURE=1 --set VICTORY_PAD_KEYS=pc` | keyboard and mouse (below) |
 | `victory.exe play <exe> --series-s --set VICTORY_X=1` | add or override a switch |
 | `scripts\play-foxhound.ps1 -Exe <exe> -SeriesS` | the same from PowerShell, with a log file |
@@ -152,7 +153,7 @@ For play with keyboard and mouse, add two options to the line you start
 with:
 
 ```powershell
-targeteleaseictory.exe play "D:\MyDump\game_scarlett_master.exe" --res 1440 --dlss performance --framegen 2 --fg-type fsr --native-mouse --keys pc
+target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --res 1440 --dlss performance --framegen 2 --fg-type fsr --native-mouse --keys pc
 ```
 
 **`--native-mouse` (`VICTORY_NATIVE_MOUSE=1`): the mouse aims the camera directly.** The
@@ -273,18 +274,19 @@ cell at 17 to 19 frames a second.
 - **Cloth looks faceted** in some close shots (a T-shirt's folds show their
   triangles: a cutscene at the first house's sink shows it). Not looked into
   yet, nor compared with the console.
-- **Cards with 8 GB.** The card goes over its budget after a scene change,
-  Windows then pages its memory and the frame rate falls to 2 or 3
-  ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)). Held to a
-  7 GB budget on the test card, the layer ends at 7.1 GB with 1.6 GB of it
-  free space inside the 64 MiB blocks textures are cut from, which go back
-  to Windows only when empty. **To try on such a card:**
-  `--set VICTORY_TEXTURE_POOL=0 --set VICTORY_SLOT_EVICT=1` (every texture
-  an allocation of its own: 5.6 GB in the same run, 1.5 frames a second
-  less on a card that pages nothing), and no `VICTORY_TEXTURE_BUDGET_MB`.
-  Not confirmed on a card of 8 GB yet. Cards with 16 GB kept room in the
-  reports that came after the fix of 29 November (below); 12 GB is not
-  measured here.
+- **Cards with 8 GB.** With the defaults the card went over its budget
+  after a scene change, Windows paged its memory and the frame rate fell to
+  2 or 3 ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)).
+  `victory play` now asks the card for its memory and starts a card under
+  9 GB with settings of its own (no blocks for textures, idle textures let
+  go sooner, less of the card kept back for render targets): held to a 7 GB
+  budget, the test card ends 758 MB under it where it had been 358 MB over,
+  with more textures loaded. On an RX 6600 the same settings gave 16 to 18
+  frames a second in chapter 1 (ItzAdoman's measurement; no card of 8 GB
+  here). Textures still wait on such a card, and frame generation takes
+  1.5 to 2 GB of it: leave it off first. Cards with 16 GB kept room in the
+  reports that came after the fix of 29 November (below); 10 and 12 GB are
+  not measured here.
 - **A dark patch on a wall, in some runs.** In about one run in eight (on
   28 November 7 of some 55, on builds with and without the changes below), the
   wall to the left of the character in the cell shows a dark patch with
@@ -304,17 +306,25 @@ cell at 17 to 19 frames a second.
   by frame generation do not count.)
 - **Frames come unevenly without a cap.** Uncapped, one frame differs from
   the next by 6.5 to 8 ms on average even standing still, and looking around
-  a room brings late frames with rushed ones behind them. Add `--fps 28` (or
-  a rate your scene holds: 30 where it sustains 33 or more) and the same
-  scene differs by 1.1 to 1.5 ms; the price is the rate, 28 rendered and 56
-  shown in place of 31 to 33 and 63 to 66. Measured, with what was tried and
-  did not help: [docs/neo-changes.md](docs/neo-changes.md), item 18.
+  a room brings late frames with rushed ones behind them. **Add `--smooth`**:
+  the frame rate then follows what the scene holds, a whole rate the frames
+  can keep, a little under what uncapped makes and much steadier
+  ([docs/neo-changes.md](docs/neo-changes.md), item 20, has the numbers).
+  Or name the rate yourself with `--fps 28` (30 where the scene sustains 33
+  or more). Swings of the camera still bring late frames either way: what
+  they are, and where the fix lies, is in items 18 and 22.
 - **Frame generation adds latency** (about one rendered frame), as it does
   in any game, and its in-between frames can smear fast motion.
-- **Memory.** On this PC it takes 36 to 42 GB of RAM (44 to 46 GB at
-  2560x1440 with frame generation; one run there was stopped with 273 MB
-  left), with a 24 GB card that it fills with textures. Close what you can. foxhound measures 20 GB in use
-  (28 GB committed) on a 32 GB PC with a 12 GB card.
+- **Memory.** On this PC the game holds 36 to 42 GB of RAM (40 at
+  2560x1440 with frame generation), with a 24 GB card that it fills with
+  textures. Most of that it never touches again (13 GB of it is the display
+  driver's own shader cache), so when the PC has less than a tenth of its
+  memory free the layer now hands the untouched part back to Windows: 40 GB
+  to 16 GB in the test, 5 GB free to 22 GB, with no longer frames around it
+  ([docs/neo-changes.md](docs/neo-changes.md), item 19). Before that, a
+  session with other programs open ran the PC down to 2.6 GB free and stood
+  still for 17 seconds. Closing what you can still helps. foxhound measures
+  20 GB in use (28 GB committed) on a 32 GB PC with a 12 GB card.
 
 ## What Neo adds
 
@@ -396,7 +406,9 @@ people's:
   **RomanFama592**, whose open
   [pull request 1944](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/1944)
   for cards of 8 GB is carried here.
-- **Melow-code**, for five pull requests here: two flags of the scalar
+- **Melow-code**, for six pull requests here (the sixth,
+  [24](https://github.com/KyleS98/VIctory-Neo/pull/24), a lock the present
+  kept and waited for): two flags of the scalar
   instructions ([8](https://github.com/KyleS98/VIctory-Neo/pull/8), after
   TaynanGT's in Vice-Tay, and [12](https://github.com/KyleS98/VIctory-Neo/pull/12)),
   BC7 indices in BCPack ([13](https://github.com/KyleS98/VIctory-Neo/pull/13)),
@@ -414,7 +426,9 @@ people's:
   the same fault in that tree at the same time
   ([1772](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/1772)).
   **PACDevX** and **ItzAdoman** for measured reports from an RTX 3090 and a
-  Radeon RX 6600.
+  Radeon RX 6600; ItzAdoman also found, switch by switch, the settings that
+  cards of 8 GB now start with
+  ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)).
 - And everyone those name: avatarmanz, DexNom, Belobug, Vice-Tay and more.
   Their READMEs are kept here: [VIctory on NVIDIA](docs/README-nvidia.md),
   [foxhound](docs/README-foxhound.md), [fxceless](docs/README-fxceless.md),
