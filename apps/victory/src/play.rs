@@ -276,6 +276,11 @@ pub(crate) struct Play {
     /// makes pipelines.
     #[arg(long)]
     keep_memory: bool,
+    /// For a card with little memory: no texture is kept larger than this many texels a
+    /// side on the card (`VICTORY_TEXTURE_MAX`; 2048 or 1024, 0: no cap). More textures
+    /// fit in the card's memory; they are softer up close. Off unless given.
+    #[arg(long, default_value_t = 0, value_name = "TEXELS", value_parser = clap::value_parser!(u32).range(0..=8192))]
+    texture_max: u32,
     /// The graphics card's own memory in MB, for the settings a card with little of it
     /// starts with (under 9,000: an 8 GB card). Found out unless given; 0: not looked for.
     #[arg(long, value_name = "MB")]
@@ -564,6 +569,9 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     }
     if o.smooth {
         s.insert("VICTORY_PACE".to_owned(), "1".to_owned());
+    }
+    if o.texture_max > 0 {
+        s.insert("VICTORY_TEXTURE_MAX".to_owned(), o.texture_max.to_string());
     }
     // (Neither: handed back, the layer's default.)
     if o.low_memory {
@@ -1196,6 +1204,9 @@ fn restart_args(o: &Play, exe: &Path) -> String {
     if o.fsr != "off" {
         args.extend(["--fsr".to_owned(), quoted(&o.fsr)]);
     }
+    if o.texture_max > 0 {
+        args.extend(["--texture-max".to_owned(), o.texture_max.to_string()]);
+    }
     if o.native_mouse {
         args.push("--native-mouse".to_owned());
     }
@@ -1246,6 +1257,7 @@ mod tests {
             no_framegen_ready: false,
             fg_type: "auto".to_owned(),
             fsr: "off".to_owned(),
+            texture_max: 0,
             fps: 1000,
             native_mouse: false,
             keys: None,

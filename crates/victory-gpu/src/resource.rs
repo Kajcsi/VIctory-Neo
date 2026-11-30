@@ -1421,12 +1421,53 @@ pub(crate) fn read_from(layout: &victory_formats::texture::Layout, first: u32) -
     if layout.bytes_from(first) < layout.size { first } else { 0 }
 }
 
+/// How many of the largest of `levels` levels of a `width` x `height`
+/// texture to leave out so that no side passes `max`; the last level stays.
+fn cap_skip(width: u64, height: u64, levels: u32, max: u64) -> u32 {
+    let mut skip = 0;
+    while skip + 1 < levels && (width >> skip > max || height >> skip > max) {
+        skip += 1;
+    }
+    skip
+}
+
+/// `VICTORY_TEXTURE_MAX` (`victory play --texture-max`): the most texels a
+/// side of a placed texture's host copy has (unset or 0: no cap).
+#[cfg(windows)]
+pub(crate) fn texture_max() -> u64 {
+    static MAX: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MAX.get_or_init(|| std::env::var("VICTORY_TEXTURE_MAX").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+}
+
+/// The largest levels a placed block-compressed texture's host copy leaves
+/// out so that no side passes [`texture_max`] texels (none without it).
+/// More textures fit in a small card's room for textures; they are softer
+/// up close. From caiocpl/victory-low-end (094c272a), there after hexnomad
+/// e9428969 and RAZDA4A's `over_cap`. Colour formats only: BC4 and BC5
+/// (79 to 84) hold normals, masks and data, often read at an explicit
+/// level, which a shortened copy would shift. Other formats stay whole: R32
+/// textures that R9G9B9E5 views alias are among them.
+#[cfg(windows)]
+fn over_cap(desc: &ResourceDesc) -> u32 {
+    let max = texture_max();
+    if max == 0 || !element(desc.format).is_some_and(|(_, block)| block == 4) || (79..=84).contains(&desc.format) {
+        return 0;
+    }
+    cap_skip(desc.width, u64::from(desc.height), u32::from(desc.mip_levels), max)
+}
+
+/// Since the start: host copies that leave out levels a view shows
+/// ([`over_cap`]), and about the bytes left out.
+#[cfg(windows)]
+pub(crate) static CAPPED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
 /// The level a host copy begins at for views that start at `first`: one the
-/// host can have as a texture's level 0 ([`read_from`]; block-compressed
-/// formats in whole blocks).
+/// host can have as a texture's level 0 ([`read_from`], [`over_cap`];
+/// block-compressed formats in whole blocks).
 #[cfg(windows)]
 fn base_level(desc: &ResourceDesc, first: u32) -> u32 {
     const TEXTURE_2D: u32 = 3;
+    let first = first.max(over_cap(desc));
     if first == 0
         || !fills(desc)
         || desc.dimension != TEXTURE_2D
@@ -1900,12 +1941,19 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         // The levels views show ([`held_only`]), those of the slots shaders
         // pick by index among them.
         let mut base = 0;
+        // Levels views show that the copy leaves out ([`over_cap`]).
+        let mut capped = 0;
         if shape_fits && r.host.placed.load(Relaxed) && held_only() && !is_aliased(this) {
             let wanted = r.host.wanted.load(Relaxed);
             let viewed = crate::descriptor::host::first_viewed(r.data() as u64).unwrap_or(u32::MAX);
             let first = wanted.min(viewed);
             if first != u32::MAX {
                 base = base_level(&r.desc, first);
+                capped = base.saturating_sub(first);
+            } else if texture_max() > 0 {
+                // No view is known yet: the cap holds for those too.
+                base = base_level(&r.desc, 0);
+                capped = base;
             }
         }
         let alias = (!fills(&r.desc)).then(|| (r.data() as usize, footprint(&r.desc).map_or(0, |f| f.size)));
@@ -1928,6 +1976,11 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             None => HostTexture::new(texture, state),
         };
         host.base = base;
+        if capped > 0 {
+            // About: each larger level is four times the one below it.
+            CAPPED[0].fetch_add(1, Relaxed);
+            CAPPED[1].fetch_add(host.bytes.saturating_mul((1u64 << (2 * capped.min(15))) - 1), Relaxed);
+        }
         host.grown.store(r.host.grown.swap(false, Relaxed), Relaxed);
         if base > 0 {
             HELD[0].fetch_add(1, Relaxed);
@@ -4621,6 +4674,16 @@ pub(crate) fn test_buffer(width: u64) -> This {
 mod tests {
     use super::*;
     use crate::object::slot;
+
+    /// The largest levels left out so that no side passes the cap; the last level stays.
+    #[test]
+    fn a_cap_on_a_texture_s_size_leaves_out_its_largest_levels() {
+        assert_eq!(cap_skip(4096, 4096, 13, 1024), 2);
+        assert_eq!(cap_skip(2048, 1024, 12, 1024), 1);
+        assert_eq!(cap_skip(1024, 1024, 11, 1024), 0);
+        assert_eq!(cap_skip(4096, 4096, 2, 1024), 1);
+        assert_eq!(cap_skip(4096, 4096, 1, 1024), 0);
+    }
 
     // Slot eviction's tests: memory stack by skornuta (skornuta/victory-memory-stack 57fb136,
     // GPL-3.0).

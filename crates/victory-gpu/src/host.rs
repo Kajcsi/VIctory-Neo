@@ -11259,6 +11259,15 @@ impl Meter {
                     );
                 }
             }
+            if crate::resource::texture_max() > 0 {
+                tracing::info!(
+                    "textures' host copies no larger than {} texels a side (VICTORY_TEXTURE_MAX), since the start: {} copies \
+                     leave out levels a view shows, about {} MB left out",
+                    crate::resource::texture_max(),
+                    crate::resource::CAPPED[0].load(Ordering::Relaxed),
+                    crate::resource::CAPPED[1].load(Ordering::Relaxed) >> 20,
+                );
+            }
             if crate::resource::held_only() {
                 let [copies, bytes, grown, whole] = [0, 1, 2, 3].map(|i| crate::resource::HELD[i].load(Ordering::Relaxed));
                 let [flipped, missed] = [0, 1].map(|i| crate::descriptor::host::FLIPPED[i].load(Ordering::Relaxed));
