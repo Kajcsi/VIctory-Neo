@@ -188,6 +188,12 @@ pub(crate) extern "system" fn wait(
     token: *mut u64,
 ) -> HRESULT {
     let origin = kind == ORIGIN;
+    // The pace that follows the frames ([`follow`]): an interval it decided on goes into the
+    // clock here, before the tick is looked up.
+    let paced = !origin && follow::on();
+    if paced {
+        follow::apply();
+    }
     let (mut tick, mut wait) = next_tick(kind);
     let limit = Duration::from_millis(u64::from(timeout_ms));
     // A blocking wait for an event that has happened since the last wait
@@ -213,6 +219,9 @@ pub(crate) extern "system" fn wait(
             std::thread::sleep(wait);
         }
         last(kind).fetch_max(tick, Ordering::Relaxed);
+        if paced {
+            follow::released();
+        }
         S_OK
     };
     #[cfg(all(windows, feature = "diagnostics"))]
@@ -243,6 +252,320 @@ pub(crate) extern "system" fn wait(
         "frame wait"
     );
     hr
+}
+
+/// A frame rate that follows what the scene holds (`VICTORY_PACE=1`, `play --smooth`; off
+/// unless set).
+///
+/// The clock ticks at the interval asked for, 60 a second in an uncapped run. Frames that take
+/// longer than a tick go on the moment they are ready, so a scene that makes 31 a second is
+/// shown as it comes: one frame to the next differed by 5.7 to 7.2 ms on average in the
+/// prologue's cell on an RTX 3090 Ti, with frames over 50 ms behind every swing of the camera.
+/// At a fixed 28 a second (`--fps 28`) the same walk differed by 3.0 ms and had half the frames
+/// over 50 ms: most frames were ready before their tick and waited for it. But 28 is that
+/// room's number: at the cell's window the scene holds 33, in the first house 26.
+///
+/// So a whole rate is held and stepped by how the frames keep it. A frame is late when it
+/// took 6 % longer than the interval held. Every sixty frames:
+///
+/// - at the clock's own rate, six in ten late: the highest whole rate that leaves a tenth of
+///   room over what they took (their median);
+/// - holding a rate, six in ten late: two rates down, or to what they took if that is lower;
+///   three in ten late: one rate down;
+/// - fewer than one in twelve late, twice in a row: one rate up; then two, then four at a time
+///   while the frames go on keeping them (a scene's load leaves the rate far under what the
+///   scene then holds: one rate at a time took three minutes from 18 to 31). A rate that was
+///   late at once is not tried again for half a minute, twice as long each time it fails (four
+///   minutes at most), and the steps are single again.
+///
+/// The title is told each rate, as `--fps` tells it: it keeps its frame time in its own data
+/// (found by the loader, title build 1.0.2.1 only) and its limiter then paces the frames where
+/// they begin, which is what makes lateness say something: with the clock alone held to
+/// 35.7 ms and the title left at 60 the walk differed by 4.4 ms, with the title told too by
+/// 3.7 (a diagnostics build).
+///
+/// Three earlier forms did not hold. One changed the interval every twelve frames by how many
+/// frames were late and how long the others had waited, the title left at 60: it swung between
+/// 16.7 and 37 ms (frames reach the wait in pairs then, and a full pipeline hides what it could
+/// do). One measured the scene for sixteen frames at the clock's own interval twice a minute:
+/// the title is slow to speed up again, each measurement found little more than the rate held
+/// before it, and the cell that holds 31 a second ran at 19 to 26. One made the rate of the
+/// time the layer's side works on a frame: held, that work is a fifth less than the frame
+/// needs (another limit, the title's own threads, is as near), so it asked for 34 to 37 a
+/// second, was late, fell back, and changed rate 67 times in four minutes (28.8 a second,
+/// 4.9 ms from one frame to the next, as many frames over 50 ms as uncapped).
+///
+/// It never goes over the rate asked for (`--fps`, or the 60 of an uncapped run), so a cap
+/// still holds and a light scene runs at the clock's own rate. A change moves the clock's ticks
+/// to begin at the last frame's, so no frame waits longer for it. Frames of a quarter second
+/// and more (a loading screen, a pause) are not counted.
+mod follow {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// Frames between decisions.
+    const EVERY: usize = 60;
+    /// The lowest rate it goes to, frames a second.
+    const SLOWEST: u32 = 10;
+    /// Decisions in a row with hardly a late frame before a higher rate is tried, and the
+    /// most rates gone up at once.
+    const CALM: u32 = 2;
+    const STRIDE: u32 = 4;
+
+    /// Where the title keeps its frame time in microseconds (0: not known).
+    static TITLE_FRAME_US: AtomicUsize = AtomicUsize::new(0);
+
+    pub(super) fn title_at(address: usize) {
+        TITLE_FRAME_US.store(address, Ordering::Relaxed);
+    }
+
+    /// Tells the title the rate of an interval of `ms`, as the frame time it makes of a rate
+    /// itself (a single-precision division, truncated).
+    fn tell_title(ms: f64) {
+        let at = TITLE_FRAME_US.load(Ordering::Relaxed);
+        if at != 0 && ms > 0.0 {
+            let rate = (1000.0 / ms).round().clamp(1.0, 999.0) as f32;
+            // SAFETY: the loader found the title's frame time there (its build was checked by
+            // the code that reads it); a word of title data, read by the title once a frame.
+            unsafe { (at as *mut u32).write_volatile((1_000_000.0_f32 / rate) as u32) };
+        }
+    }
+
+    struct Follow {
+        /// The clock's own interval (what was asked for, or the title's), ms; ours now; and one
+        /// decided on that is not in the clock yet.
+        floor: f64,
+        now: f64,
+        next: Option<f64>,
+        /// When the last wait ended.
+        released: Option<Instant>,
+        /// The frames since the last decision: ms from one wait's end to the next.
+        took: [f32; EVERY],
+        seen: usize,
+        /// Decisions in a row with hardly a late frame; the rates the next step up takes; the
+        /// decisions since the rate last went up (`u32::MAX`: it did not); and the rate not to
+        /// try before a time, with the wait that put it there in seconds.
+        calm: u32,
+        stride: u32,
+        since_rise: u32,
+        avoid: Option<(u32, Instant, u64)>,
+        /// For the line every five seconds: frames, of them late; and the rates stepped down
+        /// and up since the start.
+        since: Option<Instant>,
+        frames: u32,
+        late: u32,
+        downs: u32,
+        ups: u32,
+    }
+
+    static FOLLOW: Mutex<Follow> = Mutex::new(Follow {
+        floor: 0.0,
+        now: 0.0,
+        next: None,
+        released: None,
+        took: [0.0; EVERY],
+        seen: 0,
+        calm: 0,
+        stride: 1,
+        since_rise: u32::MAX,
+        avoid: None,
+        since: None,
+        frames: 0,
+        late: 0,
+        downs: 0,
+        ups: 0,
+    });
+
+    fn lock() -> std::sync::MutexGuard<'static, Follow> {
+        FOLLOW.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn on() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("VICTORY_PACE").is_ok_and(|v| !matches!(v.trim(), "" | "0")))
+    }
+
+    /// Whether a frame that took `took` ms was late for an interval of `interval`.
+    fn is_late(took: f64, interval: f64) -> bool {
+        took > interval * 1.06
+    }
+
+    /// The rate after a decision (`None`: the clock's own, `own` a second). `held`: the rate
+    /// held; `late`: the share of the last frames late for it; `median`: what they took, ms;
+    /// `rise`: the rates to go up by now (0: none).
+    pub(super) fn decide(held: Option<u32>, own: u32, late: f64, median: f64, rise: u32) -> Option<u32> {
+        let of = |ms: f64| (1000.0 / ms.max(0.001)).floor().clamp(f64::from(SLOWEST), f64::from(own)) as u32;
+        let rate = match held {
+            None if late >= 0.6 => of(median * 1.10),
+            None => own,
+            Some(r) if late >= 0.6 => r.saturating_sub(2).min(of(median * 1.05)).max(SLOWEST),
+            Some(r) if late >= 0.3 => r.saturating_sub(1).max(SLOWEST),
+            Some(r) => r + rise,
+        };
+        (rate < own).then_some(rate)
+    }
+
+    /// Puts an interval decided on into the clock, its ticks beginning at the last frame's, and
+    /// tells the title; and takes the clock's interval as the floor when another set it (the
+    /// start, the title).
+    pub(super) fn apply() {
+        let mut f = lock();
+        let mut clock = super::clock();
+        let Some(c) = clock.as_mut() else { return };
+        if c.interval.is_zero() {
+            return;
+        }
+        let theirs = c.interval.as_secs_f64() * 1e3;
+        if f.next.is_none() && (theirs - f.now).abs() > 0.0005 {
+            f.floor = theirs;
+            if f.released.is_none() || f.now < theirs {
+                f.now = theirs;
+            } else {
+                f.next = Some(f.now);
+            }
+        }
+        if let (Some(next), Some(released)) = (f.next.take(), f.released) {
+            if (next - theirs).abs() > 0.0005 {
+                let first = super::LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
+                *c = super::Clock { start: released, interval: Duration::from_secs_f64(next / 1e3), first };
+            }
+            f.now = next;
+            tell_title(next);
+        }
+    }
+
+    /// A blocking wait before a present ended.
+    pub(super) fn released() {
+        if !on() {
+            return;
+        }
+        let at = Instant::now();
+        let mut f = lock();
+        let Some(last) = f.released.replace(at) else {
+            f.since = Some(at);
+            return;
+        };
+        let took = (at - last).as_secs_f64() * 1e3;
+        if took >= 250.0 || f.now == 0.0 {
+            return;
+        }
+        let i = f.seen;
+        f.took[i] = took as f32;
+        f.seen += 1;
+        f.frames += 1;
+        f.late += u32::from(is_late(took, f.now));
+        if f.seen == EVERY {
+            f.seen = 0;
+            let late = f.took.iter().filter(|t| is_late(f64::from(**t), f.now)).count() as f64 / EVERY as f64;
+            let mut sorted = f.took;
+            sorted.sort_by(f32::total_cmp);
+            let median = f64::from(sorted[EVERY / 2]);
+            let own = (1000.0 / f.floor).round() as u32;
+            let held = ((f.now - f.floor).abs() > 0.0005).then(|| (1000.0 / f.now).round() as u32);
+            f.calm = if late < 1.0 / 12.0 { f.calm + 1 } else { 0 };
+            f.since_rise = f.since_rise.saturating_add(1);
+            if f.avoid.is_some_and(|(_, until, _)| at >= until) {
+                // (Its wait stays, to be doubled if the rate fails again within as long.)
+                f.avoid = f.avoid.filter(|(_, until, wait)| at < *until + Duration::from_secs(*wait));
+            }
+            // A step up stops under a rate that waits to be tried again.
+            let rise = match (held, f.avoid) {
+                (Some(r), _) if f.calm < CALM || r >= own => 0,
+                (Some(r), Some((rate, until, _))) if at < until && rate > r => f.stride.min(rate - r - 1),
+                (Some(_), _) => f.stride,
+                (None, _) => 0,
+            };
+            let next = decide(held, own, late, median, rise);
+            if next != held {
+                let went_up = match (held, next) {
+                    (Some(a), Some(b)) => b > a,
+                    (Some(_), None) => true,
+                    _ => false,
+                };
+                if went_up {
+                    f.ups += 1;
+                    f.since_rise = 0;
+                    f.stride = (f.stride * 2).min(STRIDE);
+                } else {
+                    f.stride = 1;
+                    f.downs += 1;
+                    // Late at once after a step up: that rate waits before it is tried again.
+                    if f.since_rise <= 2
+                        && let Some(failed) = held
+                    {
+                        let wait = match f.avoid {
+                            Some((rate, _, wait)) if rate == failed => (wait * 2).min(240),
+                            _ => 30,
+                        };
+                        f.avoid = Some((failed, at + Duration::from_secs(wait), wait));
+                    }
+                    f.since_rise = u32::MAX;
+                }
+                f.calm = 0;
+                f.next = Some(next.map_or(f.floor, |r| (1000.0 / f64::from(r)).max(f.floor)));
+            } else {
+                // (The title may have made its frame time anew from its settings.)
+                tell_title(f.now);
+            }
+        }
+        if f.since.is_some_and(|s| at - s >= Duration::from_secs(5)) {
+            tracing::info!(
+                target: "victory_gpu::pace",
+                "the pace follows the frames (VICTORY_PACE=0: off): {:.0} frames a second held now ({:.1} ms; the clock's own {:.1}); \
+                 of {} frames {} were late for it; {} steps down and {} up since the start",
+                1000.0 / f.next.unwrap_or(f.now).max(0.001),
+                f.next.unwrap_or(f.now),
+                f.floor,
+                f.frames,
+                f.late,
+                f.downs,
+                f.ups
+            );
+            (f.since, f.frames, f.late) = (Some(at), 0, 0);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::decide;
+
+        #[test]
+        fn a_rate_is_found_and_stepped_by_how_many_frames_are_late_for_it() {
+            // An uncapped clock and frames of 32.3 ms, all late for 60 a second: 28, a tenth of
+            // room over them. Frames that keep the clock's rate keep it.
+            assert_eq!(decide(None, 60, 1.0, 32.3, 0), Some(28));
+            assert_eq!(decide(None, 60, 0.1, 16.7, 0), None);
+            assert_eq!(decide(None, 60, 0.5, 20.0, 0), None);
+            // Holding 28: three in ten late, one down; six in ten, two down, or to what they
+            // took.
+            assert_eq!(decide(Some(28), 60, 0.3, 36.0, 0), Some(27));
+            assert_eq!(decide(Some(28), 60, 0.7, 37.0, 0), Some(25));
+            assert_eq!(decide(Some(28), 60, 0.9, 50.0, 0), Some(19));
+            // Hardly any late: it stays until a higher rate may be tried, then goes up by as
+            // many rates as it may.
+            assert_eq!(decide(Some(28), 60, 0.02, 35.7, 0), Some(28));
+            assert_eq!(decide(Some(28), 60, 0.02, 35.7, 1), Some(29));
+            assert_eq!(decide(Some(18), 60, 0.0, 55.6, 4), Some(22));
+            // Late frames are not a reason to rise, whatever is allowed.
+            assert_eq!(decide(Some(28), 60, 0.4, 35.7, 4), Some(27));
+            // Up to the clock's own rate and not past it; a cap of 30 is not undercut.
+            assert_eq!(decide(Some(59), 60, 0.0, 16.9, 1), None);
+            assert_eq!(decide(Some(57), 60, 0.0, 17.5, 4), None);
+            assert_eq!(decide(Some(29), 30, 0.0, 34.5, 1), None);
+            assert_eq!(decide(None, 30, 1.0, 36.0, 0), Some(25));
+            // Never under ten a second.
+            assert_eq!(decide(Some(11), 60, 1.0, 400.0, 0), Some(10));
+            assert_eq!(decide(None, 60, 1.0, 400.0, 0), Some(10));
+        }
+    }
+}
+
+/// Where the title keeps its frame time (microseconds), for the pace that follows the frames
+/// ([`follow`]) to tell it the rate held. The loader gives it for a title build whose reads of
+/// the frame rate it found.
+pub fn title_frame_time_at(address: usize) {
+    follow::title_at(address);
 }
 
 /// How even the frames are (`VICTORY_TIMER_LOG=1`): the times between frame

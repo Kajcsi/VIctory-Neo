@@ -384,6 +384,12 @@ pub fn run(
                     // SAFETY: the image stays mapped and nothing of it has run yet.
                     let done = unsafe { apply(image.base(), size, rate, &SITES) };
                     let patched = done.iter().filter(|d| **d == Patched::Done).count();
+                    // The pace that follows the frames (`VICTORY_PACE`) tells the title the rate it
+                    // holds: the title's frame time is at this address in the build whose reads
+                    // were all found.
+                    if patched == SITES.len() && victory_loader::frame_rate::FRAME_US + 4 <= size {
+                        victory_hle::title_frame_time_at(image.base() + victory_loader::frame_rate::FRAME_US);
+                    }
                     println!(
                         "frame rate: our clock {ms} ms ({from}); the title's rate {rate} ({patched} of {} reads of its setting patched; it asks for {} us at 60 Hz)",
                         SITES.len(),
