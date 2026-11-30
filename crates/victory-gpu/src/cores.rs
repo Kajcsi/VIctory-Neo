@@ -112,8 +112,19 @@ fn own() -> Option<&'static Vec<u32>> {
 }
 
 /// How many threads translate the title's lists where the start does not
-/// say (`VICTORY_THIN_THREADS`): eight, or with processors of our own a
-/// quarter as many as those, two to eight.
+/// say (`VICTORY_THIN_THREADS`): a quarter as many as the processors of our
+/// own, or as all the logical processors where none are set apart, two to
+/// eight.
+///
+/// Where none are set apart (a processor of one die: every Core, a Ryzen 5
+/// or 7) it was eight whatever the processor, more than six cores run beside
+/// the title's own threads. On a stand-in for six cores (the title's threads
+/// and ours all kept to processors 0 to 11 of a Ryzen 9 9950X3D, the walk
+/// with camera turns at 2560x1440, 30 November 2026), with eight, three and
+/// two: 26.8 and 27.4 frames a second, 28.4 and 26.6, 24.5; frames over 50 ms
+/// in the minute of turns 406 and 355, 207 and 187, 114; one frame differing
+/// from the next by 26.6 and 26.0 ms, 19.9 and 19.5, 8.8. Three is a quarter
+/// of twelve; two is steadier and slower (`VICTORY_THIN_THREADS=2`).
 ///
 /// Eight on sixteen processors of our own, beside the thread that prepares
 /// submissions, its eight helpers and the pools, were more threads than those
@@ -126,7 +137,14 @@ fn own() -> Option<&'static Vec<u32>> {
 /// 36.2. The thread that prepares submissions worked 22.8 ms a frame with
 /// four where it worked 24.4.
 pub(crate) fn list_threads() -> usize {
-    own().map_or(8, |own| (own.len() / 4).clamp(2, 8))
+    let logical = std::thread::available_parallelism().map_or(32, |n| n.get());
+    list_threads_of(own().map(Vec::len), logical)
+}
+
+/// [`list_threads`] for that many processors of our own, if any are set apart, and that many
+/// logical processors in all.
+fn list_threads_of(own: Option<usize>, logical: usize) -> usize {
+    (own.unwrap_or(logical) / 4).clamp(2, 8)
 }
 
 /// The processors our own threads run on, where a start names them
@@ -608,6 +626,18 @@ impl Priority {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn list_threads_follow_the_processors() {
+        use super::list_threads_of;
+        // Processors of our own (a Ryzen of two dies: the other die's sixteen).
+        assert_eq!(list_threads_of(Some(16), 32), 4);
+        assert_eq!(list_threads_of(Some(12), 32), 3);
+        // None set apart: a quarter of all of them, two to eight.
+        for (logical, threads) in [(4, 2), (8, 2), (12, 3), (16, 4), (20, 5), (24, 6), (32, 8), (64, 8)] {
+            assert_eq!(list_threads_of(None, logical), threads, "{logical}");
+        }
+    }
+
     use super::*;
 
     #[test]

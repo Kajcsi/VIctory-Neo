@@ -837,6 +837,15 @@ pub(crate) fn log_removal_context() {
 static SUBMISSION_US: [std::sync::atomic::AtomicU64; 2] =
     [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
 
+/// Submissions sent and the host lists in them, since the start (the long frames' line).
+static SENT: [std::sync::atomic::AtomicU64; 2] =
+    [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
+
+fn sent(lists: usize) {
+    SENT[0].fetch_add(1, Ordering::Relaxed);
+    SENT[1].fetch_add(lists as u64, Ordering::Relaxed);
+}
+
 /// After submissions: shader-written ranges compared and copied back into
 /// title memory (microseconds, bytes that differed), since the last
 /// frame-rate line.
@@ -6919,6 +6928,7 @@ impl Host {
             }
             let writes = runs.iter().flat_map(|l| l.deferred().writes.clone()).collect();
             SUBMISSION_US[0].fetch_add((prepared - started).saturating_sub(settled).as_micros() as u64, Ordering::Relaxed);
+            sent(runs.len());
             submitting(0, 0);
             #[cfg(feature = "diagnostics")]
             crate::copystat::submission_ends(lock);
@@ -7004,6 +7014,7 @@ impl Host {
         bury(this_submission);
         let gpu = prepared.elapsed();
         SUBMISSION_US[0].fetch_add((prepared - started).as_micros() as u64, Ordering::Relaxed);
+        sent(runs.len());
         SUBMISSION_US[1].fetch_add(gpu.as_micros() as u64, Ordering::Relaxed);
         #[cfg(feature = "diagnostics")]
         crate::copystat::card_waited(gpu.as_micros() as u64, || {
@@ -10790,6 +10801,9 @@ struct LongFrames {
     after: bool,
     /// The two intervals before this one.
     before: [f32; 2],
+    /// [`SENT`] as the last present found it, and the usual submissions and lists of a frame.
+    sent: [u64; 2],
+    usual_sent: [f32; 2],
 }
 
 impl LongFrames {
@@ -10811,6 +10825,9 @@ impl LongFrames {
         let d: [u64; 9] = std::array::from_fn(|i| if now[i] >= self.seen[i] { now[i] - self.seen[i] } else { now[i] });
         self.seen = now;
         self.frames += 1;
+        let sent_now = [SENT[0].load(Ordering::Relaxed), SENT[1].load(Ordering::Relaxed)];
+        let sent: [u64; 2] = std::array::from_fn(|i| sent_now[i] - self.sent[i]);
+        self.sent = sent_now;
         let big: [u64; 7] = std::array::from_fn(|i| BIG_COPIES[i].swap(0, Ordering::Relaxed));
         let long = self.frames > 120 && self.usual > 0.0 && interval >= (self.usual * 1.6).max(45.0);
         let before = self.before;
@@ -10818,14 +10835,21 @@ impl LongFrames {
         if std::mem::take(&mut self.after) {
             tracing::info!(
                 target: "victory_gpu::long_frame",
-                "the frame after a long one: {interval:.1} ms ({:.1} preparing, {:.1} waiting for the card, {} draws)",
+                "the frame after a long one: {interval:.1} ms ({:.1} preparing, {:.1} waiting for the card, {} draws, \
+                 {} submissions of {} lists)",
                 d[0] as f64 / 1000.0,
                 d[1] as f64 / 1000.0,
-                d[8]
+                d[8],
+                sent[0],
+                sent[1]
             );
         }
         if !long {
             self.usual = if self.usual == 0.0 { interval } else { self.usual * 0.95 + interval * 0.05 };
+            for i in 0..2 {
+                let now = sent[i] as f32;
+                self.usual_sent[i] = if self.usual_sent[i] == 0.0 { now } else { self.usual_sent[i] * 0.95 + now * 0.05 };
+            }
             return;
         }
         if self.said >= 40 || !*ON.get_or_init(|| std::env::var_os("VICTORY_LONG_FRAMES").is_none_or(|v| v != "0")) {
@@ -10838,7 +10862,7 @@ impl LongFrames {
         let ours = ms(d[0]) + ms(d[1]) + ms(d[6]);
         tracing::info!(
             target: "victory_gpu::long_frame",
-            "a long frame: {interval:.1} ms where {:.1} is usual: {:.1} preparing (copies {:.1} ms {:.1} MB, textures {:.1} ms              {:.1} MB), {:.1} waiting for the card, {:.1} copying back {:.1} MB, {:.1} outside the submitting thread's count;              {} draws; the two frames before it took {:.1} and {:.1} ms",
+            "a long frame: {interval:.1} ms where {:.1} is usual: {:.1} preparing (copies {:.1} ms {:.1} MB, textures {:.1} ms              {:.1} MB), {:.1} waiting for the card, {:.1} copying back {:.1} MB, {:.1} outside the submitting thread's count;              {} draws; {} submissions of {} lists where {:.1} of {:.1} are usual; the two frames before it took {:.1} and {:.1} ms",
             self.usual,
             ms(d[0]),
             ms(d[2]),
@@ -10850,6 +10874,10 @@ impl LongFrames {
             mb(d[7]),
             f64::from(interval) - ours,
             d[8],
+            sent[0],
+            sent[1],
+            self.usual_sent[0],
+            self.usual_sent[1],
             before[0],
             before[1]
         );
@@ -11258,6 +11286,15 @@ impl Meter {
                         crate::descriptor::host::HOST_TEXTURES_LEFT_OUT.load(Ordering::Relaxed),
                     );
                 }
+            }
+            if crate::resource::texture_max() > 0 {
+                tracing::info!(
+                    "textures' host copies no larger than {} texels a side (VICTORY_TEXTURE_MAX), since the start: {} copies \
+                     leave out levels a view shows, about {} MB left out",
+                    crate::resource::texture_max(),
+                    crate::resource::CAPPED[0].load(Ordering::Relaxed),
+                    crate::resource::CAPPED[1].load(Ordering::Relaxed) >> 20,
+                );
             }
             if crate::resource::held_only() {
                 let [copies, bytes, grown, whole] = [0, 1, 2, 3].map(|i| crate::resource::HELD[i].load(Ordering::Relaxed));

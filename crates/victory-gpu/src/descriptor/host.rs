@@ -5621,7 +5621,15 @@ fn make_twinned(
                 if copy.base > 0
                     && let Some(desc) = &mut desc
                 {
-                    from_base(desc, copy.base);
+                    // (Fitted to the levels the copy has only with a cap on the copies' size:
+                    // without one a copy holds every level its views show.)
+                    let own_mips = if crate::resource::texture_max() > 0 {
+                        // SAFETY: a live resource.
+                        u32::from(unsafe { texture.GetDesc() }.MipLevels)
+                    } else {
+                        0
+                    };
+                    from_base(desc, copy.base, own_mips);
                 }
                 // SAFETY: a live texture and a slot of our heap.
                 unsafe {
@@ -5763,18 +5771,42 @@ fn make_twinned(
 /// The view `desc` of a texture, of a host copy of its levels from `base`
 /// on (`crate::resource::held_only`). What it shows of larger ones, if any,
 /// is left out.
-fn from_base(desc: &mut D3D12_SHADER_RESOURCE_VIEW_DESC, base: u32) {
-    if desc.ViewDimension != D3D12_SRV_DIMENSION_TEXTURE2D {
-        return;
+///
+/// `own_mips`, the levels the host copy has, where a cap may have cut the
+/// copy below what its views show (`crate::resource::texture_max`; 0: no
+/// cap): the view then keeps to those levels, and a view of the one 2D
+/// texture as an array of one slice is moved the same way. Left as the title
+/// gave it, such a view named levels the copy does not hold, which is not a
+/// valid view. From caiocpl/victory-low-end (094c272a), there after Belobug's
+/// e9428969.
+fn from_base(desc: &mut D3D12_SHADER_RESOURCE_VIEW_DESC, base: u32, own_mips: u32) {
+    let shift = |most: &mut u32, levels: &mut u32, clamp: &mut f32| {
+        let lost = base.saturating_sub(*most);
+        *most = most.saturating_sub(base);
+        if own_mips > 0 {
+            *most = (*most).min(own_mips - 1);
+        }
+        if *levels != u32::MAX {
+            *levels = levels.saturating_sub(lost).max(1);
+            if own_mips > 0 {
+                *levels = (*levels).min(own_mips - *most).max(1);
+            }
+        }
+        *clamp = (*clamp - base as f32).max(0.0);
+    };
+    match desc.ViewDimension {
+        D3D12_SRV_DIMENSION_TEXTURE2D => {
+            // SAFETY: the member its dimension says.
+            let t = unsafe { &mut desc.Anonymous.Texture2D };
+            shift(&mut t.MostDetailedMip, &mut t.MipLevels, &mut t.ResourceMinLODClamp);
+        }
+        D3D12_SRV_DIMENSION_TEXTURE2DARRAY if own_mips > 0 => {
+            // SAFETY: the member its dimension says.
+            let t = unsafe { &mut desc.Anonymous.Texture2DArray };
+            shift(&mut t.MostDetailedMip, &mut t.MipLevels, &mut t.ResourceMinLODClamp);
+        }
+        _ => {}
     }
-    // SAFETY: the member its dimension says.
-    let t = unsafe { &mut desc.Anonymous.Texture2D };
-    let lost = base.saturating_sub(t.MostDetailedMip);
-    t.MostDetailedMip = t.MostDetailedMip.saturating_sub(base);
-    if t.MipLevels != u32::MAX {
-        t.MipLevels = t.MipLevels.saturating_sub(lost).max(1);
-    }
-    t.ResourceMinLODClamp = (t.ResourceMinLODClamp - base as f32).max(0.0);
 }
 
 /// Writes of a slot with another view of the placed texture it showed,
@@ -6462,18 +6494,25 @@ mod tests {
     /// levels of it.
     #[test]
     fn views_count_from_the_first_level_of_the_host_copy() {
-        let view = |first, levels, clamp| {
+        let fitted = |own: u32, first, levels, clamp| {
             let mut desc = srv_desc(&[98, 4, 5768, 0, first, levels, 0, 0, 0, 0]);
             desc.Anonymous.Texture2D.ResourceMinLODClamp = clamp;
-            from_base(&mut desc, 3);
+            from_base(&mut desc, 3, own);
             // SAFETY: the member its dimension says.
             let t = unsafe { desc.Anonymous.Texture2D };
             (t.MostDetailedMip, t.MipLevels, t.ResourceMinLODClamp)
         };
+        let view = |first, levels, clamp| fitted(0, first, levels, clamp);
         assert_eq!(view(3, 4, 0.0), (0, 4, 0.0));
         assert_eq!(view(5, u32::MAX, 5.5), (2, u32::MAX, 2.5));
         // (Two levels the copy has not.)
         assert_eq!(view(1, 4, 0.0), (0, 2, 0.0));
+        // With a cap on the copies' size (the copy has 10 levels): the same, and a view
+        // keeps to the levels the copy has.
+        assert_eq!(fitted(10, 3, 4, 0.0), (0, 4, 0.0));
+        assert_eq!(fitted(10, 1, 4, 0.0), (0, 2, 0.0));
+        assert_eq!(fitted(2, 0, 9, 0.0), (0, 2, 0.0));
+        assert_eq!(fitted(2, 8, 1, 0.0), (1, 1, 0.0));
     }
 
     /// 2D textures and arrays have a neutral stand-in, others a null view.

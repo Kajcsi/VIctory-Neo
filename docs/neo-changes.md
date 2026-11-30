@@ -661,17 +661,15 @@ switch (nothing pinned: 34.8; as shipped: 39.4).
     find out, from their owners. The F1 menu still shows DLSS as off and the
     Series S scene as 720 with it, whatever `--fsr` set.
 
-Tried on 30 November and left out, for no gain measured: **a cap on the size
-of textures on the card** (`VICTORY_TEXTURE_MAX`, from caiocpl/victory-low-end,
-there after hexnomad, RAZDA4A and Belobug: the largest levels of a colour
-texture are not kept on the card). In the prologue's cell on the stand-in for
-an 8 GB card: without it 38.7 frames a second with 6,135 MB of the card in
-use; capped at 1024 texels, 38.5 and 6,219 MB (94 copies capped, about 213 MB
-left out); at 2048, 38.3 and 6,317 MB (no copy capped). The texture queue
-fills the card's room with other textures either way, and as many waited. It
-may do more in the open world, where owners of 8 GB cards see textures wait,
-which the scripted run here does not reach: it is kept on the branch
-`texture-max` (`play --texture-max 1024`) for whoever can measure there.
+Tried on 30 November in the prologue's cell and left out at first: **a cap
+on the size of textures on the card** (`VICTORY_TEXTURE_MAX`, from
+caiocpl/victory-low-end, there after hexnomad, RAZDA4A and Belobug: the
+largest levels of a colour texture are not kept on the card). On the
+stand-in for an 8 GB card: without it 38.7 frames a second with 6,135 MB of
+the card in use; capped at 1024 texels, 38.5 and 6,219 MB (94 copies capped,
+about 213 MB left out); at 2048, 38.3 and 6,317 MB (no copy capped). It is
+in the tree since item 29, where a real 8 GB card in the open world showed
+what the cell could not.
 
 28. **Every option of `play` and its values in the README; the Series S
     profile no longer starts with a scene as large as its picture** (30
@@ -697,6 +695,122 @@ which the scripted run here does not reach: it is kept on the branch
     `--set VICTORY_S_FULL_SCENE=1` leaves it as asked, for a PC where it
     does run. The menu still lists the row; choosing it gives 720 at the
     next start. Why the title stops there was not looked into.
+
+29. **What two owners measured on 30 November, carried: AMD's upscaler by
+    itself on cards without DLSS, and the texture cap for cards under
+    9 GB.** ItzAdoman ran `--fsr quality --framegen 2` on a Radeon RX 6600
+    (Ryzen 5 5600, 32 GB) for several hours over one route of chapter 1
+    (issue 10): it works, "much smoother in cutscenes and driving", no
+    crash. So `--fsr` now starts as `auto`: on a card whose name has no RTX
+    in it, AMD's upscaler runs at the quality size once AMD's files are on
+    the PC (asked for once, as NVIDIA's are), and `--framegen 2` or F1's
+    FRAME GENERATION row then gives FSR 3 frame generation; on an RTX card
+    nothing changes, and `--fsr off` leaves the game's own upscaling. Known
+    with it: in letterboxed cutscenes the bars' edges smear while the camera
+    moves. The same owner ran the branch `texture-max` on that route
+    (`--texture-max 1024`, 177 copies capped, about 474 MB left out): the
+    median went from 14.6 to 17.3 frames a second, the game stood still
+    "not once" while driving fast in the city where it had several times for
+    3 to 10 s, and fewer surfaces stayed white; "softer up close: nothing
+    noticed". So the cap is in the tree and cards under 9 GB start with 1024
+    (`--texture-max 2048` or `--set VICTORY_TEXTURE_MAX=0` for another);
+    larger cards are not capped. The F1 menu's DLSS row reads
+    "DLSS (AMD FSR IS ON)" while AMD's upscaler runs. Not carried from that
+    report: upstream's 05d1c56 for the trees that blink while the boat
+    moves. It puts folding back before the other forms where upstream had
+    turned folding off; Neo folds first already (`VICTORY_WAVE_FOLDED`), so
+    the blinking there has another cause, not found yet.
+    **A PC with 16 GB (issue 26).** Anxwiety counted, by the line that asked
+    for it, every buffer in the PC's memory that the card shares, on a real
+    16 GB PC with an RTX 4060 Ti: the limit there is Windows' budget for
+    that memory, half of the PC's (7,111 MB), and at the peak 4,876 MB of
+    7,365 MB were the 6 MiB windows of title memory outside buffers, 803 of
+    them. Two quick ways out were measured and are not ways out: a finer
+    grid (`VICTORY_WINDOW_KB=1024`, their run: the windows came to the same
+    4.3 to 4.9 GB, in more pieces), and windows in place
+    (`VICTORY_INPLACE=1`, run here: 81 windows of 520 MB could be opened and
+    some 1,980 asks could not, their memory being the title's page pool,
+    which is views of a section; and the walk ran at 20 frames a second
+    where it runs 33, the card reading those windows over the bus). On this
+    PC the windows are 1,350 and 8.4 GB on the Series X profile, 63 % of
+    their pages ever copied, and 866 of them are kept by descriptor slots
+    the title has not written again. What is left is real work: windows
+    whose pages exist only where something was asked for, or letting go of
+    windows that only slots no draw has shown lately hold, as the texture
+    queue does for textures.
+
+30. **List threads by the processor count, and what a profile of the camera
+    turns showed** (30 November). The hitches on camera turns (items 18 and
+    22) were looked at again, with the sampling profiler over a calm stretch
+    and over two full turns of the walk-and-look test (2560x1440, DLSS
+    Performance, FSR 3 frame generation, Ryzen 9 9950X3D, RTX 3090 Ti).
+    **Fixed, for processors of one group of cores.** The threads that
+    translate the title's lists were eight wherever no processors are set
+    apart for the layer, which is every processor of one die: every Core, a
+    Ryzen 5 or 7. On the test PC, where they are four, each is 80 % busy,
+    calm or turning (half of that in `draw::State::tables`). On a stand-in
+    for six cores (the title's threads and ours kept to processors 0 to 11,
+    four refresh helpers) the walk gave, with eight, three and two of them:
+    26.8 and 27.4 frames a second, 28.4 and 26.6, 24.5; frames over 50 ms in
+    the minute of turns 406 and 355, 207 and 187, 114; one frame differing
+    from the next by 26.6 and 26.0 ms, 19.9 and 19.5, 8.8. So they are a
+    quarter of the logical processors now, two to eight
+    (`cores::list_threads_of`; `VICTORY_THIN_THREADS` still names a number):
+    three on six cores, four on eight, five on a Core i5 of 6+8, eight from
+    32 logical processors as before. The RX 6600's owner (issue 10, a Ryzen
+    5 5600) counted 2,200 to 5,700 long frames a run with eight.
+    **Not fixed: the turns on a fast processor, and why.** A long frame
+    there (60 to 70 ms where 30 is usual; 38 to 68 of them in the minute,
+    38 to 46 with `--smooth`) sends the same submissions and lists as any
+    other (19 of 215; the lines of `victory_gpu::long_frame` say so now), so
+    it is one frame's work done slowly, not two frames' between two
+    presents: the draw count that doubles in those lines is the translation
+    running a frame ahead. What is more in it is title memory to copy: 93 to
+    110 MB against 38, in 20 to 28 ms against 7, of which 9 to 24 MB are one
+    buffer of 182 MB the title rewrites as the view turns. That is 4 GB a
+    second with eight helpers, where one thread copies 8. The profile says
+    why: of the helpers' samples in those refreshes a quarter are waits for
+    the write tracker's one lock (`watch::guard`, `watch::publish`), a
+    `VirtualProtect` is made with it held, a quarter are the checks of the
+    9,600 buffer views a frame that copy nothing, and under an eighth is
+    copying. The thread that prepares submissions has no one large cost:
+    copies on the card 21 %, the refreshes 28 %, sending the lists 12 %,
+    asking the write watch 8 %. Tried by switch against it: a shorter wait
+    on that lock (`VICTORY_GUARDS_SPIN=60`: 51 long frames and 53 frames
+    over 50 ms where the plain runs had 58 to 68 and 53 to 61, no change in
+    the time of the copies: the lock is held too long, not woken too late).
+    Windows of title memory in place (`VICTORY_INPLACE=1`): 20 frames a
+    second where the walk runs 33 (item 29). And the frame's byte budget for
+    staging textures, since long frames carry 110 to 165 MB of textures
+    where 15 to 20 are usual, and the budget is 384 MiB on a card of 20 GiB:
+    with `VICTORY_TEXTURE_STAGE_MB` at 48, 48 and 24, under `--smooth`, 38,
+    31 and 27 long frames and 43, 46 and 35 frames over 50 ms, where three
+    plain runs had 46, 38 and 39, and 48, 41 and 42. No more than runs
+    differ by; and the bursts are still in the long frames, because they are
+    not that budget's: they are textures the title wrote, refreshed at the
+    submission. Long frames without such a burst are as long as those with.
+    The work that would take the turns' time is known and not small: the
+    guards' protection changed with the lock not held, or once for all of a
+    submission's ranges, and the buffer views nothing reads left out of the
+    frame's pass (the marks of item 29). On an Intel Core i5-13600KF, by its
+    owner's timeline of an open-world save (issue 33), four fifths of the
+    frame's chain is the title's own code and the layer's part about 5 ms:
+    there, nothing on the layer's side moves the frame rate much.
+    **With `--smooth`,** the way it is played: 46 and 38 long frames in the
+    minute and 48 and 41 frames over 50 ms on the test PC (58 to 68, and 53
+    to 61, without), one frame differing from the next by 4.5 and 4.4 ms
+    (5.9 to 7.4), at 29.1 and 28.1 frames a second (32 to 34). On the
+    six-core stand-in with three list threads: 130 frames over 50 ms and
+    9.1 ms (about 200, and 19.7, without) at 25.0 frames a second (27.5);
+    with two, 134 and 4.9 ms at 21.6.
+    **A correction.** The study of caiocpl/victory-low-end (item 27) named
+    ray tracing left out with an estimated light as something its base does
+    and Neo does not. Neo does: `VICTORY_BVH_MISS=1` (the node test misses,
+    what its base calls `VICTORY_RT_MISS`), the passes that only serve rays
+    left out (633 a frame in the cell) and the estimate are what `play`
+    starts with, for every card. What its base has besides are other forms
+    of the estimate's look (`VICTORY_AMBIENT_OUTSIDE`, `_KEY`, `_CELLS`),
+    not speed.
 
 Tried on 28 November and left out, for no gain measured: asking the write
 tracker about a submission's memory on a helper thread beside its start

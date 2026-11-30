@@ -24,11 +24,11 @@ change in the game, and keeps what holds.
 | **Speed** | On an RTX 3090 Ti with a Ryzen 9 9950X3D: **33 to 34** frames a second rendered and **66 to 68** shown at 2560x1440; **38 to 39** at 1920x1080 on the Series S profile. [The table](#frame-rates) has the scenes. |
 | **Picture** | Characters, hair, clothes, textures, sky, sun and shadows are drawn. Mirrors reflect. On an NVIDIA card no shader of the title is left untranslated. |
 | **Light** | The title's own ray tracing does not run fast enough yet. An estimate stands in for bounce light and reflections: rooms are lit, reflections are blurry. |
-| **Upscaling and frames** | DLSS upscaling and frame generation on every RTX card (20, 30, 40, 50). The frames in between are made by AMD FSR 3, built in: it is what the numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. For cards without DLSS (Radeon, Arc, GTX), `--fsr quality` (or another mode: [launch options](#launch-options)) puts AMD's own upscaler in DLSS's place and FSR 3 frame generation runs on it: experimental, and measured here with DLSS left out on the RTX card, not on a Radeon yet. [Quick start](#quick-start) has the commands. |
+| **Upscaling and frames** | DLSS upscaling and frame generation on every RTX card (20, 30, 40, 50). The frames in between are made by AMD FSR 3, built in: it is what the numbers above use, on an RTX 3090 Ti. NVIDIA's own DLSS frame generation runs on RTX 40 and 50, and on RTX 20 and 30 through an optional mod. Cards without DLSS (Radeon, Arc, GTX) get AMD's own upscaler in DLSS's place by themselves, and FSR 3 frame generation runs on it (`--framegen 2`): confirmed on a Radeon RX 6600 by its owner, and every mode measured here on the RTX card with DLSS left out. [Quick start](#quick-start) has the commands. |
 | **Input** | A controller, or keyboard and mouse: the mouse aims the camera directly (no stick in between), a PC key layout, and the game's prompts show the keys you press. |
-| **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention) and an SSD. **A card with 8 GB works** on the Series S profile (measured by the owners of an RTX 4060 Ti and a Radeon RX 6600). **32 GB of RAM runs the heaviest settings at full speed; 16 GB runs the Series S profile** if the page file is large enough (both on stand-ins). [What it needs](#what-it-needs) has the numbers. |
+| **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention) and an SSD. **A card with 8 GB works** on the Series S profile (measured by the owners of an RTX 4060 Ti and a Radeon RX 6600). **32 GB of RAM runs the heaviest settings at full speed** (on a stand-in). **16 GB is not enough yet**: a real 16 GB PC ends after a few minutes of chapter 1 whatever its page file, at Windows' limit on the memory a card shares with the PC. [What it needs](#what-it-needs) has the numbers. |
 | **Memory** | Once a scene has loaded the game holds **6 to 16 GB** in memory where it held 40 (about 11 GB of it is the title's own, as on the console): what it does not touch is handed back to Windows, by its size and at once when the PC runs short. On by default on every PC; `--keep-memory` turns it off. All of it goes back the moment the game closes. [docs/memory.md](docs/memory.md). |
-| **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, title cards under frame generation, dark screens, late frames when the camera swings, a 16 GB PC with a small page file. |
+| **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, title cards under frame generation, dark screens, late frames when the camera swings, a PC with 16 GB. |
 
 ## Quick start
 
@@ -74,17 +74,30 @@ target\release\victory.exe get-fsr      # once: AMD's FSR 3 files, from AMD's Gi
 target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --dlss quality --framegen 2 --fg-type fsr
 ```
 
-**Frame generation without DLSS: Radeon, Arc, GTX** (experimental, 30
-November). FSR 3 frame generation needs an upscaler that hands it the scene's
-depth and motion. `--fsr` with a mode (`native`, `quality`, `balanced`,
-`performance` or `ultraperformance`: the scene's size, as for DLSS, in the
-table under [launch options](#launch-options)) puts AMD's own upscaler (FSR,
-from the same FidelityFX files) in DLSS's place, on any card:
+**Frame generation without DLSS: Radeon, Arc, GTX** (30 November). FSR 3
+frame generation needs an upscaler that hands it the scene's depth and
+motion. On a card without DLSS, AMD's own upscaler (FSR, from the same
+FidelityFX files) takes DLSS's place by itself, at the `quality` size, once
+AMD's files are on the PC (the first start asks whether to fetch them). Add
+`--framegen 2` for frame generation:
 
 ```powershell
 target\release\victory.exe get-fsr      # once: AMD's files, from AMD's GitHub (about 85 MB)
-target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --fsr quality --framegen 2
+target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --framegen 2
 ```
+
+`--fsr` with a mode (`native`, `quality`, `balanced`, `performance` or
+`ultraperformance`: the scene's size, as for DLSS, in the table under
+[launch options](#launch-options)) picks another size, or puts AMD's upscaler
+in DLSS's place on an RTX card too; `--fsr off` leaves the game's own
+upscaling, as before.
+
+**On a Radeon RX 6600** its owner ran `--fsr quality --framegen 2` for
+several hours in chapter 1 with no crash
+([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)): "much
+smoother in cutscenes and driving". One fault is known: in letterboxed
+cutscenes the black bars' edges smear into the picture while the camera
+moves (the frames in between are made across the bars).
 
 Measured here on the RTX 3090 Ti with DLSS left out, as a stand-in for a card
 that has none, two runs each: 36.5 and 37.3 rendered, 73 to 75 shown, on the
@@ -92,9 +105,9 @@ Series S profile (37.0 and 74 with DLSS), and 34.3 and 34.5, 69 shown, at
 2560x1440 from a 1280x720 scene (`--res 1440 --fsr performance`; 33.1 and
 33.2 with DLSS). The screenshots in the cell differ from the DLSS run's by
 no more than two DLSS runs differ from each other.
-**It has not run on a Radeon or an Arc yet**: a report from one is welcome
-([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)). Without
-`--fsr` and without DLSS, `--framegen` is taken and does nothing, as before.
+It has not run on an Arc or a GTX yet: a report from one is welcome. With
+`--fsr off` and without DLSS, `--framegen` is taken and does nothing, as
+before.
 
 On an RTX 40 or 50, `--framegen 2` (or more, on an RTX 50) uses NVIDIA's own
 DLSS frame generation instead; that was not measured here. NVIDIA's library
@@ -183,7 +196,7 @@ the option is left out.
 | `--res` | **`1440`**, `1080to1440`, `4k` | Series X profile only. `1440`: a 2560x1440 picture. `1080to1440`: the same picture from a 1920x1080 scene that the game upscales itself; it counts only with no upscaler on (`--dlss off`, no `--fsr`). `4k`: the console's own 3840x2160 picture. |
 | `--s-1440` | none | With `--series-s`: a 2560x1440 picture in place of 1920x1080. Experimental, and only with `--dlss performance`: another scene size stops the title at its start. |
 | `--dlss` | `off`, `dlaa`, **`quality`**, `balanced`, `performance`, `ultraperformance` | NVIDIA DLSS makes the picture from a smaller scene (RTX cards; `get-dlss` fetches its files). The mode is how small the scene is: see the next table. `off`: the game's own upscaling. On a card without DLSS it is off whatever is asked. |
-| `--fsr` | **`off`**, `native`, `quality`, `balanced`, `performance`, `ultraperformance` | Experimental. AMD's FSR makes the picture in DLSS's place, on any card (`get-fsr` fetches its files). The modes are DLSS's, with `native` for `dlaa`. Anything but `off` leaves DLSS out. Every mode was run here on both profiles on 30 November. |
+| `--fsr` | **`auto`**, `off`, `native`, `quality`, `balanced`, `performance`, `ultraperformance` | AMD's FSR makes the picture in DLSS's place (`get-fsr` fetches its files). `auto`: `quality` on a card without DLSS (Radeon, Arc, GTX), nothing on an RTX card. A mode: that size, on any card, and DLSS is left out. `off`: the game's own upscaling. The modes are DLSS's, with `native` for `dlaa`. Every mode was run here on both profiles on 30 November, and `quality` on a Radeon RX 6600 by its owner. |
 | `--framegen` | `2`, `3`, `4`, `5`, `6`; left out: **off** | Frame generation: how many frames are shown for each one rendered. It needs an upscaler (`--dlss` or `--fsr`); without one it is taken and does nothing. AMD FSR 3 shows 2 at most, whatever is asked. |
 | `--fg-type` | **`auto`**, `dlss`, `fsr`, `fsr4` | Which frame generation `--framegen` turns on. `auto`: NVIDIA's DLSS frame generation where the card has it (RTX 40 and 50), AMD FSR 3 everywhere else. `dlss`: NVIDIA's only (needs `--dlss`). `fsr`: AMD FSR 3 on any card. `fsr4`: AMD FSR 4, experimental, for the Radeon RX 9000 series; it has not run here. |
 | `--framegen-ready` | none | Frame generation loaded but off at the start, so that F1 can switch it on while you play. Not the default, because ready-but-off cost an RTX 5070 Ti frames (14 a second against 20). |
@@ -193,8 +206,9 @@ the option is left out.
 | `--keys` | `pc`, or `pc,G=Y,Space=A` | A key layout in place of a controller; single keys may follow the layout's name. |
 | `--keep-memory` | none | Leaves the game's untouched memory with it. Left out, that memory is handed back to Windows (6 to 16 GB in use where it was 40): [docs/memory.md](docs/memory.md). |
 | `--card-mb` | a number of MB; `0`: not looked for | The graphics card's own memory, for the settings a small card starts with (under 9,000: an 8 GB card). Found out by itself unless given. |
+| `--texture-max` | a number of texels: `1024`, `2048`; **`0`** is no cap | No texture is kept larger than this many texels a side on the card, so more of them fit: softer up close. A card under 9 GB starts with `1024` by itself (`--set VICTORY_TEXTURE_MAX=0`: no cap there either). |
 | `--preload` | none | Makes every shader before the game starts (15 to 20 minutes, once). |
-| `--set` | `NAME=VALUE`, as often as needed | Adds or overrides one of the layer's switches: `--set VICTORY_X=1`. |
+| `--set` | `NAME=VALUE`, as often as needed | Adds or overrides one of the layer's switches: `--set VICTORY_X=1`. It is the only way in: `play` clears every `VICTORY_...` variable of the window it is started from, so that a start is the same on every PC. |
 
 **The modes of `--dlss` and `--fsr`.** The mode is the scene's share of the
 picture's width and height. A smaller scene is faster and softer.
@@ -229,8 +243,8 @@ it:
 | DLSS | none | `--dlss quality` | RTX | what `play` does with nothing added |
 | DLSS | AMD FSR 3 | `--dlss performance --framegen 2 --fg-type fsr` | every RTX | measured here: 33 rendered, 66 to 68 shown on the Series X profile |
 | DLSS | NVIDIA DLSS | `--dlss quality --framegen 2 --fg-type dlss` | RTX 40 and 50; RTX 20 and 30 with MFG Unlocker | measured here only with the mod |
-| AMD FSR | none | `--fsr quality` | any | experimental; measured here: 38.3 (Series S, `quality`), 37.2 (Series X, `performance`) |
-| AMD FSR | AMD FSR 3 | `--fsr quality --framegen 2` | any | experimental: measured here on the RTX card with DLSS left out, not on a Radeon yet |
+| AMD FSR | none | nothing to add on a card without DLSS; `--fsr quality` on any | any | measured here: 38.3 (Series S, `quality`), 37.2 (Series X, `performance`) |
+| AMD FSR | AMD FSR 3 | `--framegen 2` on a card without DLSS; `--fsr quality --framegen 2` on any | any | hours of play on a Radeon RX 6600 by its owner; measured here on the RTX card with DLSS left out |
 | AMD FSR | AMD FSR 4 | `--framegen 2 --fg-type fsr4` | Radeon RX 9000 | from upstream; it has not run here |
 | AMD FSR | NVIDIA DLSS | none | none | not offered: the launcher sets NVIDIA's frame generation up only together with DLSS |
 | the game's own (`--dlss off`) | any | none | any | no frame generation: `--framegen` is taken and does nothing |
@@ -251,7 +265,8 @@ profile, picture size, DLSS mode, frame generation and its type, frame rate
 cap) is saved in `%LOCALAPPDATA%\victory\victory-settings.txt` and is used on
 every later start, whatever the command line says. If an option seems to do
 nothing, look in F1 first, or delete that file to start from the options
-again. `--fsr` and `--set` are not in the menu and always count.
+again. `--fsr` and `--set` are not in the menu and always count. (With
+AMD's upscaler on, the menu's DLSS row reads "DLSS (AMD FSR IS ON)".)
 
 ### Keyboard and mouse
 
@@ -352,8 +367,9 @@ Measured on 30 November; how, and what a "stand-in" is, is in
 | | What works | Measured on |
 |---|---|---|
 | **Graphics card with 8 GB** | Series S profile. The card stays under its budget (5.1 of 8 GB) at 11 to 18 frames a second in chapter 1 | an RTX 4060 Ti and a Radeon RX 6600, by their owners; a stand-in here |
+| **A processor with six cores** | The walk with camera turns at 2560x1440 with frame generation: 27 to 28 frames a second where sixteen cores make 32 to 33, and four times the frames over 50 ms (about 200 in a minute of turns against 55). Steadier with `--smooth` | stand-in (this PC's processor held to six cores) |
 | **32 GB of RAM** | The heaviest settings (Series X at 2560x1440, DLSS Performance, frame generation) at 32 to 33 frames a second, as with 64 GB | stand-in |
-| **16 GB of RAM** | Series S profile at 37 to 38 frames a second through the opening and the cell, as with 64 GB. It needs a large page file: with 24 GB a real 16 GB PC ran out after 1 to 3 minutes; 32 GB or more is reckoned from what the game commits and not confirmed yet | stand-in (with a 60 GB page file); the 24 GB by the owner of a 16 GB PC |
+| **16 GB of RAM** | Not yet. A real 16 GB PC with an RTX 4060 Ti ran out of commit after 1 to 3 minutes of chapter 1 with a 24 GB page file; with a fixed 32 GB one commit held, and the runs ended after 2.5 to 3 minutes all the same, at the budget Windows gives the memory a card shares with the PC (half of it: 7.1 GB), which the layer's copies pass. The stand-in here (this PC with most of its memory locked away) ran the opening and the cell at 37 to 38 frames a second and could not show that limit, which follows the memory installed | the owner of the 16 GB PC ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)); stand-in |
 | **Memory in use** | 6 to 16 GB once a scene has loaded (up to 40 GB while the world loads and the driver makes its pipelines, and with `--keep-memory`). The title's own part is about 11 GB, as on the console | this PC |
 
 What made that so:
@@ -366,14 +382,25 @@ What made that so:
   programs open, stood still for 17 seconds.
 - **Cards under 9 GB start with settings of their own**, found on a real
   RX 6600 by its owner: held to a 7 GB budget, the test card ends 758 MB
-  under it where it had ended 358 MB over, with more textures loaded.
+  under it where it had ended 358 MB over, with more textures loaded. From
+  30 November they also keep no texture larger than 1024 texels a side on
+  the card: on that RX 6600 in the open world the median went from 14.6 to
+  17.3 frames a second and the game no longer stood still for 3 to 10
+  seconds while driving fast (its owner's runs over one route).
 - **Nothing lingers when the game closes.** What it had committed goes back
   to Windows the moment it ends (37.5, 67.8 and 37.7 GB committed in all
   before, during and after a run), and with memory to spare nothing was
   written to the page file at all.
 
-Not there yet: a 16 GB PC with a small page file still runs out, because
-the hand-back frees memory and not commit.
+Not there yet: a PC with 16 GB. With a 32 GB page file commit no longer
+runs out, but the next limit does: Windows lets a graphics card share half
+of the PC's memory (7.1 GB of 16), and the layer's copies of the game's
+memory for the card want more than that, about 4.9 GB of it in the 6 MB
+"windows" over the game's streaming pool (measured on a real 16 GB PC with
+an RTX 4060 Ti by its owner,
+[issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)). Making those
+windows smaller is the open work there; two quick ways were measured on
+30 November and do not do it (`docs/neo-changes.md`, item 29).
 
 ## What is not right yet
 
@@ -421,8 +448,12 @@ the hand-back frees memory and not commit.
   budget, the test card ends 758 MB under it where it had been 358 MB over,
   with more textures loaded. On an RX 6600 the same settings gave 16 to 18
   frames a second in chapter 1 (ItzAdoman's measurement; no card of 8 GB
-  here). Textures still wait on such a card, and frame generation takes
-  1.5 to 2 GB of it: leave it off first. Two lines of the title's own
+  here). From 30 November such a card also keeps no texture larger than
+  1024 texels a side (`--texture-max`): 14.6 to 17.3 at the median in the
+  open world on that RX 6600. Textures still wait on such a card (the ground
+  in a village stayed black there), and frame generation takes 1 to 2 GB of
+  it: with it on, drop any `VICTORY_TEXTURE_ROOM_PERCENT` of your own, so
+  that the fifth of the card it needs stays free. Two lines of the title's own
   `settings.xml` helped further on that RX 6600 (the launcher does not
   touch that file; they are yours to set): `texLodScale_Global`,
   `_Buildings`, `_Objects` and `_HD` from 1.5 to 2.0 (about half the memory
@@ -466,7 +497,19 @@ the hand-back frees memory and not commit.
   ([docs/neo-changes.md](docs/neo-changes.md), item 20, has the numbers).
   Or name the rate yourself with `--fps 28` (30 where the scene sustains 33
   or more). Swings of the camera still bring late frames either way: what
-  they are, and where the fix lies, is in items 18 and 22.
+  they are, and where the fix lies, is in items 18, 22 and 30.
+- **Processors with six or eight cores hitched more than they had to**, and
+  from 30 November start with fewer threads of the layer's own. On a
+  processor of one group of cores (every Core, a Ryzen 5 or 7) the layer
+  started eight threads to translate the game's draw calls whatever the core
+  count. On a stand-in for six cores (this PC's processor held to six of its
+  cores) the walk with camera turns had 406 and 355 frames over 50 ms in its
+  minute with eight, 207 and 187 with three, at the same frame rate (26.8
+  and 27.4 against 28.4 and 26.6). It is a quarter of the logical
+  processors now, two to eight. `--set VICTORY_THIN_THREADS=2` is steadier
+  still and slower (24.5 frames a second, 114 frames over 50 ms): worth a
+  try on six cores with `--smooth`. Not measured on a real six-core
+  processor: a report from one is welcome.
 - **Frame generation adds latency** (about one rendered frame), as it does
   in any game, and its in-between frames can smear fast motion.
 - **Memory.** On this PC the game took 36 to 42 GB of RAM (40 at

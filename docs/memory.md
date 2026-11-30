@@ -22,6 +22,7 @@ the owner of the real thing measured, it says so.
 | **A PC with 32 GB** | The heaviest settings (Series X at 2560x1440, DLSS Performance, frame generation) at 32 to 33 frames a second, the same as with 64 GB | stand-in, 26 GB free at the start |
 | **A PC with 16 GB** | The Series S profile at 37 to 38 frames a second through the opening and the cell, the same as with 64 GB; free memory went down to 144 MB | stand-in, 12 to 13 GB free at the start, with a page file of 60 GB |
 | | Ran out of *commit* after 1 to 3 minutes of chapter 1, with a page file of 24 GB | 16 GB PC, by its owner (issue 26) |
+| | With a fixed page file of 32 GB commit held, and the runs still ended after 2.5 to 3 minutes: the memory the card shares with the PC passed Windows' budget for it (7,111 MB, half of the PC's), 4,876 MB of it in 803 windows of title memory of 6 MiB each | the same PC, by its owner (issue 26, 30 November) |
 | | The Series X profile does not fit | stand-in |
 | **In memory while it plays** | 6 to 16 GB once a scene has loaded, where it was 40 GB; still up to 40 GB while the world loads | test PC |
 | **The title's own memory** | About 11 GB, as on the console | test PC |
@@ -32,14 +33,23 @@ the owner of the real thing measured, it says so.
   the card for its memory and starts a card under 9 GB with settings of its
   own (below). Frame generation takes 1.5 to 2 GB of the card: leave it off on
   such a card first.
-- **RAM.** 32 GB for the Series X profile. 16 GB for the Series S profile,
-  and then the page file matters (next point).
+- **RAM.** 32 GB for the Series X profile. **16 GB does not run yet**, on
+  either profile: the stand-in above could not show why, a real 16 GB PC
+  did. Windows gives the memory a graphics card shares with the PC a budget
+  of half the PC's memory, 7.1 GB of 16, and the layer's copies of title
+  memory for the card come to more than that: about 4.9 GB of it are the
+  6 MiB windows over the title's streaming pool, kept by buffer views that
+  shaders pick by index (so that none can be let go for not being drawn).
+  Over the budget, Windows refuses new buffers, and the run ends. A finer
+  grid for the windows and windows in place were both measured on
+  30 November and do not help (`docs/neo-changes.md`, item 29).
 - **Page file.** What counts is *commit*: RAM plus page file. The process
   commits 25 GB on the Series S profile and 33 GB on Series X (to 40 GB at
   2560x1440 with frame generation), and the rest of the PC wants 8 to 20 GB
-  beside it. On a 16 GB PC that should mean a page file of 32 GB or more:
-  with 24 GB a real one ran out (issue 26), and the stand-in here had 60 GB.
-  The 32 is reckoned from those numbers, not confirmed on a 16 GB PC yet.
+  beside it. On a 16 GB PC that means a page file of 32 GB or more: with
+  24 GB a real one ran out of commit (issue 26); with a fixed 32 GB its
+  commit held (the PC's room for it never went under 12.9 GB). What ended
+  its runs then is the point above, not commit.
   "System managed size" works if the disk has the room for it to grow.
 - **Disk.** The display driver keeps what it compiled for this title in its
   own cache: about 41 GB of 57 GB in NVIDIA's `DXCache` folder on the test PC

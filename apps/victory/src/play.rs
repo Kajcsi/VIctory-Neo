@@ -55,7 +55,7 @@ const FSR_FILES: [&str; 2] = ["amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_
 /// AMD's upscaler for PCs, which `--fsr` (and `--fg-type fsr4`) puts in DLSS's place.
 const FSR_UPSCALER: &str = "amd_fidelityfx_upscaler_dx12.dll";
 /// `--fsr`: off, or the scene's share of the picture, as DLSS's modes name it (native: all of it).
-const FSR_MODES: [&str; 6] = ["off", "native", "quality", "balanced", "performance", "ultraperformance"];
+const FSR_MODES: [&str; 7] = ["auto", "off", "native", "quality", "balanced", "performance", "ultraperformance"];
 
 /// The settings the title is started with (`scripts\play-foxhound.ps1` has
 /// the same, with what each is for).
@@ -247,14 +247,15 @@ pub(crate) struct Play {
     /// (`VICTORY_FIDELITYFX_DIR`, else a `fidelityfx` folder beside this program).
     #[arg(long, default_value = "auto", value_parser = FG_TYPES)]
     fg_type: String,
-    /// Experimental: AMD's own upscaler (FSR, from AMD's FidelityFX files) in place of
+    /// AMD's own upscaler (FSR, from AMD's FidelityFX files) in place of
     /// DLSS and of the title's upscaling, with the scene at this mode's share of the
     /// picture (`VICTORY_PC_FSR=1`): native all of it, then as `--dlss`'s modes, quality
-    /// 67 %, balanced 58 %, performance 50 %, ultraperformance 33 %. off: not used.
-    /// It runs on any card, and AMD FSR 3 frame generation
-    /// (`--framegen 2`) then needs no DLSS: for Radeon, Arc and GTX cards. `--dlss` is
-    /// left out with it. `victory get-fsr` fetches AMD's files.
-    #[arg(long, default_value = "off", value_parser = FSR_MODES)]
+    /// 67 %, balanced 58 %, performance 50 %, ultraperformance 33 %. It runs on any card,
+    /// and AMD FSR 3 frame generation (`--framegen 2`) then needs no DLSS. auto: quality
+    /// on a card without DLSS (a Radeon, an Arc, a GTX) once AMD's files are here, off on
+    /// an RTX card. off: not used. A mode named here leaves `--dlss` out, on an RTX card
+    /// too. `victory get-fsr` fetches AMD's files.
+    #[arg(long, default_value = "auto", value_parser = FSR_MODES)]
     fsr: String,
     /// Frames a second at most (30: the title's own rate; 1000: no cap).
     #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..=1000))]
@@ -287,6 +288,12 @@ pub(crate) struct Play {
     /// makes pipelines.
     #[arg(long)]
     keep_memory: bool,
+    /// For a card with little memory: no texture is kept larger than this many texels a
+    /// side on the card (`VICTORY_TEXTURE_MAX`; 2048 or 1024). More textures fit in the
+    /// card's memory; they are softer up close. 0: not given, which is no cap, except
+    /// on a card under 9 GB, which starts with 1024 (`--set VICTORY_TEXTURE_MAX=0`: none).
+    #[arg(long, default_value_t = 0, value_name = "TEXELS", value_parser = clap::value_parser!(u32).range(0..=8192))]
+    texture_max: u32,
     /// The graphics card's own memory in MB, for the settings a card with little of it
     /// starts with (under 9,000: an 8 GB card). Found out unless given; 0: not looked for.
     #[arg(long, value_name = "MB")]
@@ -437,8 +444,16 @@ fn card_mb(o: &Play) -> Option<u64> {
 /// kept back for render targets, which was sized for a 1440p picture (3,072 MB; 590 to 705 MB
 /// were used at 720p). Without frame generation the textures also get more of the budget (94 %
 /// against 90); with it the fifth it needs stays free.
+///
+/// And no texture larger than 1024 texels a side on the card (`VICTORY_TEXTURE_MAX`, from
+/// caiocpl/victory-low-end; `--texture-max 2048`, or `--set VICTORY_TEXTURE_MAX=0` for none):
+/// on that RX 6600 in the open world, its owner's runs over one route (issue 10, 30 November),
+/// the median went from 14.6 to 17.3 frames a second, the game no longer stood still for 3 to
+/// 10 s while driving fast, and fewer surfaces stayed white; nothing looked softer to them.
+/// In the prologue's cell on a stand-in it changed nothing (38.5 against 38.7).
 fn small_card(series_s: bool, framegen: bool) -> Vec<(&'static str, &'static str)> {
     let mut s = vec![
+        ("VICTORY_TEXTURE_MAX", "1024"),
         ("VICTORY_TEXTURE_POOL", "0"),
         ("VICTORY_SLOT_EVICT", "1"),
         ("VICTORY_ALLOCATOR_TRIM", "1"),
@@ -450,9 +465,6 @@ fn small_card(series_s: bool, framegen: bool) -> Vec<(&'static str, &'static str
     s
 }
 
-/// The settings of a start and whether it is the Series S profile: the
-/// options, what the menu saved over them (`menu`), `--set` over both.
-/// `streamline`: the folder with NVIDIA's files, if there is one.
 /// The console profile, the DLSS mode and the Series S scene's height asked for, by the
 /// options and by what the F1 menu saved, and whether the Series S profile was asked for a
 /// scene as large as its picture (DLSS's dlaa, `--fsr native`, the menu's 1920x1080 row).
@@ -477,13 +489,17 @@ fn scene<'a>(o: &'a Play, menu: &'a [(String, String)]) -> (bool, &'a str, &'a s
     }
     // (`--set VICTORY_S_FULL_SCENE=1`: left as asked, for a PC where it does run.)
     let replace = series_s && !o.more.iter().any(|m| m.replace(' ', "") == "VICTORY_S_FULL_SCENE=1");
-    let full = replace && if o.fsr == "off" { dlss == "dlaa" } else { o.fsr == "native" };
+    let full = replace && if fsr_off(&o.fsr) { dlss == "dlaa" } else { o.fsr == "native" };
     if replace && dlss == "dlaa" {
         (dlss, s_res) = ("quality", "720");
     }
     (series_s, dlss, s_res, full)
 }
 
+/// The settings of a start and whether it is the Series S profile: the
+/// options, what the menu saved over them (`menu`), `--set` over both.
+/// `streamline`: the folder with NVIDIA's files, if there is one.
+/// (`--fsr auto` is off here: [`prepare`] has said what it is on this PC before.)
 fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (BTreeMap<String, String>, bool) {
     let saved = |k: &str| menu.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
     let (series_s, dlss, s_res, s_full) = scene(o, menu);
@@ -501,7 +517,7 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     // AMD's own upscaler in DLSS's place: asked for (`--fsr`), or with FSR 4 (upstream).
     let fsr4 = fg_type == "fsr4";
     // (`native` on the Series S profile: quality, see `scene`.)
-    let fsr_mode = Some(o.fsr.as_str()).filter(|m| *m != "off").map(|m| match m {
+    let fsr_mode = Some(o.fsr.as_str()).filter(|m| !fsr_off(m)).map(|m| match m {
         "native" if s_full => "quality",
         "native" => "dlaa",
         m => m,
@@ -598,6 +614,9 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     }
     if o.smooth {
         s.insert("VICTORY_PACE".to_owned(), "1".to_owned());
+    }
+    if o.texture_max > 0 {
+        s.insert("VICTORY_TEXTURE_MAX".to_owned(), o.texture_max.to_string());
     }
     // (Neither: handed back, the layer's default.)
     if o.low_memory {
@@ -756,9 +775,45 @@ pub(crate) fn get_fsr() -> Result<()> {
     fetch_fsr(&to, true)
 }
 
+/// Whether `--fsr` names no mode (off, or auto not yet said: [`fsr_auto`]).
+fn fsr_off(fsr: &str) -> bool {
+    matches!(fsr, "off" | "auto")
+}
+
+/// Whether a card of this name has no DLSS, so that `--fsr auto` gives it AMD's upscaler: a
+/// card that is known and is no RTX (a Radeon, an Arc, a GeForce GTX). DLSS runs on every card
+/// with RTX in its name (GeForce RTX, Quadro RTX, RTX A and Ada).
+fn without_dlss(card: &str) -> bool {
+    let card = card.trim().to_ascii_uppercase();
+    !card.is_empty() && !card.contains("RTX")
+}
+
+/// What `--fsr auto` is on this PC: AMD's upscaler at quality on a card without DLSS, once
+/// AMD's files are here (asked for once); off on an RTX card, and where the files are not.
+/// An RX 6600's owner ran it for hours with FSR 3 frame generation (KyleS98/VIctory-Neo
+/// issue 10, 30 November 2026); every mode ran here on an RTX card with DLSS left out.
+fn fsr_auto(here: &Path) -> &'static str {
+    let card = victory_hle::streamline::adapter_name().unwrap_or_default();
+    if !without_dlss(&card) {
+        return "off";
+    }
+    if fidelityfx_dir(here, true).is_none() {
+        offer_fsr(&card, true, true);
+    }
+    if fidelityfx_dir(here, true).is_none() {
+        return "off";
+    }
+    println!(
+        "upscaling      this card ({card}) has no DLSS: AMD's own upscaler (FSR) at quality takes its place, and \
+         --framegen 2 gives FSR 3 frame generation on it (--fsr off: the game's own upscaling, as before)"
+    );
+    "quality"
+}
+
 /// Asks once, at a start that would use FSR 3 without AMD's files, whether to fetch them.
-/// `upscaler`: AMD's upscaler is asked for (`--fsr`), and is fetched with them.
-fn offer_fsr(card: &str, upscaler: bool) {
+/// `upscaler`: AMD's upscaler is asked for (`--fsr`), and is fetched with them; `auto`: by
+/// `--fsr auto` on a card without DLSS, not by name.
+fn offer_fsr(card: &str, upscaler: bool, auto: bool) {
     let Ok(to) = amd_home() else { return };
     let declined = to.join("declined");
     if declined.exists() || !std::io::stdin().is_terminal() {
@@ -769,7 +824,10 @@ fn offer_fsr(card: &str, upscaler: bool) {
         }
         return;
     }
-    if upscaler {
+    if upscaler && auto {
+        println!("This card ({card}) has no DLSS. AMD's own upscaler (FSR) can take its place: a smaller scene made");
+        println!("into the full picture, and FSR 3 frame generation on it. AMD's files for it are not on this PC yet.");
+    } else if upscaler {
         println!("AMD's own upscaler is chosen (--fsr), and AMD's files for it are not on this PC yet.");
     } else if card.is_empty() {
         println!("FSR 3 frame generation is chosen, and AMD's files for it are not on this PC yet.");
@@ -1094,6 +1152,15 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
 
     check_shader_model()?;
 
+    // `--fsr auto`: said once, here; from here on the options name a mode or off.
+    let said;
+    let o = if o.fsr == "auto" {
+        said = Play { fsr: fsr_auto(&here).to_owned(), ..o.clone() };
+        &said
+    } else {
+        o
+    };
+
     let home = home()?;
     std::fs::create_dir_all(&home).with_context(|| format!("creating {}", home.display()))?;
     let menu_file = home.join("victory-settings.txt");
@@ -1129,13 +1196,13 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
     // FSR 3 made ready: AMD's files, asked for only where they would be used (FSR 3 chosen,
     // or a card without DLSS Frame Generation).
     if s.contains_key("VICTORY_FSR_FRAMEGEN") || uses_pc_fsr {
-        if uses_pc_fsr && o.fsr != "off" && fidelityfx_dir(&here, true).is_none() {
-            offer_fsr("", true);
+        if uses_pc_fsr && !fsr_off(&o.fsr) && fidelityfx_dir(&here, true).is_none() {
+            offer_fsr("", true, false);
         } else if !uses_pc_fsr && fidelityfx_dir(&here, false).is_none() {
             let chosen = s.get("VICTORY_MENU_FG_TYPE").is_some_and(|t| matches!(t.as_str(), "fsr" | "fsr4"));
             let card = victory_hle::streamline::adapter_name().unwrap_or_default();
             if chosen || !victory_hle::streamline::dlss_framegen_card(&card) {
-                offer_fsr(if chosen { "" } else { &card }, false);
+                offer_fsr(if chosen { "" } else { &card }, false, false);
             }
         }
         if let Some(dir) = fidelityfx_dir(&here, uses_pc_fsr).or_else(|| fidelityfx_dir(&here, false)) {
@@ -1234,8 +1301,11 @@ fn restart_args(o: &Play, exe: &Path) -> String {
         args.push("--framegen-ready".to_owned());
     }
     args.extend(["--fg-type".to_owned(), quoted(&o.fg_type), "--fps".to_owned(), o.fps.to_string()]);
-    if o.fsr != "off" {
+    if o.fsr != "auto" {
         args.extend(["--fsr".to_owned(), quoted(&o.fsr)]);
+    }
+    if o.texture_max > 0 {
+        args.extend(["--texture-max".to_owned(), o.texture_max.to_string()]);
     }
     if o.native_mouse {
         args.push("--native-mouse".to_owned());
@@ -1286,7 +1356,8 @@ mod tests {
             framegen_ready: false,
             no_framegen_ready: false,
             fg_type: "auto".to_owned(),
-            fsr: "off".to_owned(),
+            fsr: "auto".to_owned(),
+            texture_max: 0,
             fps: 1000,
             native_mouse: false,
             keys: None,
@@ -1462,6 +1533,44 @@ mod tests {
     }
 
     #[test]
+    fn fsr_auto_is_for_cards_without_dlss_and_is_off_until_it_is_said() {
+        for card in ["AMD Radeon RX 6600", "Intel(R) Arc(TM) A770 Graphics", "NVIDIA GeForce GTX 1660 SUPER"] {
+            assert!(without_dlss(card), "{card}");
+        }
+        for card in ["NVIDIA GeForce RTX 3090 Ti", "NVIDIA RTX A4000", "Quadro RTX 5000", "", "  "] {
+            assert!(!without_dlss(card), "{card}");
+        }
+        // Not said yet (the tests, a plan before the files are looked for): as off.
+        let mut o = options();
+        o.fsr = "auto".to_owned();
+        let (auto, _) = settings(&o, &[], Some(Path::new("x")));
+        o.fsr = "off".to_owned();
+        assert_eq!(auto, settings(&o, &[], Some(Path::new("x"))).0);
+        assert_eq!(auto.get("VICTORY_PC_FSR"), None);
+        // A restart from the menu carries a mode that was named, and leaves auto to be said again.
+        o.fsr = "auto".to_owned();
+        assert!(!restart_args(&o, Path::new("x.exe")).contains("--fsr"));
+        o.fsr = "off".to_owned();
+        assert!(restart_args(&o, Path::new("x.exe")).contains("--fsr"));
+    }
+
+    #[test]
+    fn a_card_with_little_memory_keeps_no_texture_over_1024_texels_unless_told() {
+        let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).cloned();
+        let mut o = options();
+        o.card_mb = Some(8100);
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_TEXTURE_MAX").as_deref(), Some("1024"));
+        o.texture_max = 2048;
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_TEXTURE_MAX").as_deref(), Some("2048"));
+        o.texture_max = 0;
+        o.more = vec!["VICTORY_TEXTURE_MAX=0".to_owned()];
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_TEXTURE_MAX").as_deref(), Some("0"));
+        o.more.clear();
+        o.card_mb = Some(24_000);
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_TEXTURE_MAX"), None);
+    }
+
+    #[test]
     fn the_series_s_profile_is_not_given_a_scene_as_large_as_its_picture() {
         let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).cloned();
         let mode = |o: &Play, menu: &[(String, String)], dir: Option<&Path>| get(&settings(o, menu, dir).0, "VICTORY_DLSS_MODE");
@@ -1524,7 +1633,7 @@ mod tests {
         o.framegen = Some(2);
         o.fg_type = "dlss".to_owned();
         assert!(!settings(&o, &[], None).0.contains_key("VICTORY_FSR_FRAMEGEN"));
-        // Off (the default): nothing of it.
+        // Auto not yet said, as the options start (off on an RTX card): nothing of it.
         assert!(!settings(&options(), &[], Some(Path::new("."))).0.contains_key("VICTORY_PC_FSR"));
         let again = restart_args(&o, Path::new("game.exe"));
         assert!(again.contains("--fsr") && again.contains("native"), "{again}");
