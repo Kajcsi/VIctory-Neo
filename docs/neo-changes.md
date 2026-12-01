@@ -894,3 +894,40 @@ profiler, and A/B switches that flip while the game runs.
     What it does not do: make a stall shorter, or tell a stall that would
     end from one that never does. A game that hangs for good now has to be
     closed by hand (its window, or the Task Manager).
+
+33. **A save from the PS5 version can be brought over** (1 December;
+    ported from ScarlettPort, with a fix). Both consoles write the same save
+    file (`ASAV`); the Xbox version keeps it in a container with a 296-byte
+    header that carries two check values, and lists a slot only when both
+    are right. [ScarlettPort](https://github.com/ZigZagBoi1/ScarlettPort)
+    (GPL-3.0-or-later) worked that out and wrote an importer
+    (`launcher/src/ps5save.rs`, its pull request 824); this is a port of it
+    into `crates/victory-gpu/src/ps5save.rs`, fitted to what Neo has:
+    - `victory import-ps5-save <file>`, with the game closed;
+    - a save file put into `Saves` is listed by F1's IMPORT SAVE beside the
+      zips, staged, and put in at the restart (`save_share::apply_ps5`);
+    - either way into the first free manual slot, nothing replaced, the
+      saves as they are zipped first; an `sdimg_` image, a file cut short,
+      the settings file and a full slot list are each refused with the
+      reason, in the menu too.
+    **The fix.** The original writes the new slot's name and number into
+    the file. Tested in the game, in manual slot 1, with an autosave's file:
+    untouched it is listed and loads; with the name rewritten, with the
+    number rewritten, or with both (the original's way) it is listed and
+    the game answers "Couldn't load". So the file is left byte for byte. A
+    value in the file at 0x160 may cover those fields; it is none of the
+    hashes tried. An import into the slot the save came from changes
+    nothing, which may be why the original's one test did not show it.
+    **Tested** (1 December, RTX 3090 Ti): the header built for a file is
+    byte for byte the game's own, for the three containers of a test save
+    folder; a save imported with the command, as the only save there, is
+    listed with its name, percentage and date and loads into the prologue's
+    cell (33.0 to 33.5 frames a second, the picture as `main`'s); with one
+    byte of the check value spoilt the game does not take it and starts a
+    new story. 23 unit tests (the format, the slots, staging, the menu's
+    lines). **Not tested:** a file copied from a PS5 (none to hand; the
+    file used was written by this layer's own game), and the menu's path
+    in the game itself, since it writes the backup into the game folder,
+    which the tests here leave alone (the staging and the start are unit
+    tested). How to get the file out of a console is ScarlettPort's guide:
+    [docs/ps5-save-import.md](ps5-save-import.md) links it.

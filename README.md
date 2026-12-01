@@ -163,7 +163,12 @@ monitor's refresh rate.
 - **F3** shows the stats panel, **F1** the settings menu (console profile,
   picture size, frame rate cap, the light estimate and the main switches).
 - Nothing is written into your game folder: caches, saves, settings and logs
-  are under `%LOCALAPPDATA%\victory`.
+  are under `%LOCALAPPDATA%\victory`. (The one exception is yours to ask
+  for: F1's EXPORT SAVE and IMPORT SAVE keep their zips in a `Saves` folder
+  beside the game.)
+- **A save from the PS5 version can be brought over**, into a free slot:
+  [docs/ps5-save-import.md](docs/ps5-save-import.md). It needs a console
+  that can give the readable save file.
 
 Other ways to run it (every option and its values: [launch options](#launch-options)):
 
@@ -571,6 +576,14 @@ game. The full list, with the numbers of each, is in
 - **A pipeline cache left by other launches is dropped once** (it drew a
   shirt without its print), and **the Series S profile keeps the title's
   own upscaler** where no DLSS is set up (28.5 to 30.9).
+- **A save from the PS5 version, continued here**
+  ([how](docs/ps5-save-import.md)): `victory import-ps5-save <file>`, or the
+  file put into `Saves` and picked in F1's IMPORT SAVE. Ported from
+  [ScarlettPort](https://github.com/ZigZagBoi1/ScarlettPort), which worked
+  the format out, with one fix: the file is left as it is, where the
+  original rewrites the slot in it and the game then answers "Couldn't
+  load" (tried here in both forms). Not yet tried with a file from a real
+  console.
 - **Carried pull requests** of that tree and of this one, with what each
   measured here: see the list and [Built on](#built-on).
 

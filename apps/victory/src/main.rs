@@ -353,6 +353,14 @@ enum Command {
     /// it by itself then.
     #[cfg(windows)]
     GetMfg,
+    /// Bring a save over from the PS5 version of the game. FILE is the
+    /// readable save file (named SARC and four digits), copied out of the
+    /// console while the game has the save mounted: docs/ps5-save-import.md.
+    /// It goes into the first free manual slot: nothing is replaced, and
+    /// the saves as they are are zipped first. Run it with the game closed
+    /// (while it runs: put the file into Saves and use F1's IMPORT SAVE).
+    #[cfg(windows)]
+    ImportPs5Save { file: PathBuf },
     /// Print the highest shader model the default GPU runs here (`play`
     /// asks it in a process of its own).
     #[cfg(windows)]
@@ -523,6 +531,14 @@ fn main() -> Result<()> {
         Command::GetD3d12 => play::get_d3d12(),
         #[cfg(windows)]
         Command::GetMfg => play::get_mfg(),
+        #[cfg(windows)]
+        Command::ImportPs5Save { file } => {
+            let cfg = victory_core::Config::load()?;
+            let said = victory_hle::save_share::import_ps5_now(&cfg.data_dir, &file, &victory_hle::save_share::stamp())
+                .map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
+            println!("{said}");
+            Ok(())
+        }
         #[cfg(windows)]
         Command::ShaderModel => {
             let model = victory_hle::streamline::highest_shader_model();

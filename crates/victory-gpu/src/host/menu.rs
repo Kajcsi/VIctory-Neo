@@ -60,19 +60,19 @@ const ABOUT_EXPORT: [&str; 3] = [
     "YOUR SAVE STAYS AS IT IS. GAME SETTINGS ARE LEFT OUT.",
 ];
 const ABOUT_IMPORT: [&str; 3] = [
-    "PUT A SAVE ZIP INTO SAVES, IN THE FOLDER OF",
+    "PUT A SAVE ZIP (OR A PS5 SAVE FILE) INTO SAVES, BESIDE",
     "GAME_SCARLETT_MASTER.EXE, THEN PRESS ENTER HERE AND",
     "PICK IT FROM THE LIST. YOUR GAME SETTINGS ARE KEPT.",
 ];
 /// The list IMPORT SAVE opens: the saves in `Saves`, then a line back to the settings.
 const PICK_TITLE: &str = "IMPORT SAVE                       ESC GOES BACK";
 const PICK_HELP: &str = "UP/DOWN PICK  ENTER TWICE IMPORTS IT";
-const PICK_NONE: &str = "  NONE YET: PUT A SAVE ZIP INTO SAVES IN THE GAME FOLDER";
+const PICK_NONE: &str = "  NONE YET: PUT A SAVE ZIP OR A PS5 SAVE FILE INTO SAVES";
 const PICK_BACK: &str = "BACK TO THE SETTINGS";
 const ABOUT_PICK: [&str; 3] = [
-    "THE SAVE ZIPS IN SAVES, IN THE GAME FOLDER, NEWEST FIRST.",
-    "ENTER TWICE: THE GAME RESTARTS WITH THE SAVE PICKED.",
-    "YOUR OLD SAVE IS ZIPPED INTO SAVES FIRST, SO IT IS KEPT.",
+    "THE SAVES IN SAVES, IN THE GAME FOLDER, NEWEST FIRST.",
+    "A ZIP REPLACES YOUR SAVE. A PS5 FILE GOES INTO A FREE SLOT.",
+    "ENTER TWICE: THE GAME RESTARTS. YOUR SAVE IS ZIPPED FIRST.",
 ];
 /// The note after the first Enter on a save in the list: the second one imports it.
 const CONFIRM_IMPORT: &str = "ENTER AGAIN: IMPORT IT AND RESTART THE GAME";
@@ -956,7 +956,9 @@ impl Menu {
         };
         if let Err(e) = crate::save_share::stage(&data, &share, &name) {
             tracing::warn!(error = %e, name, "settings menu: save import not staged");
-            self.note = if e.kind() == std::io::ErrorKind::NotFound {
+            self.note = if let Some(refused) = crate::ps5save::refused(&e) {
+                refused.note()
+            } else if e.kind() == std::io::ErrorKind::NotFound {
                 "IMPORT FAILED: NO SAVE IN THAT ZIP"
             } else {
                 "IMPORT FAILED: THAT ZIP IS DAMAGED OR NOT A SAVE"

@@ -92,6 +92,7 @@ mod census;
 #[cfg(windows)]
 mod residency;
 pub mod resource;
+pub mod ps5save;
 pub mod save_share;
 pub mod root;
 #[cfg(windows)]

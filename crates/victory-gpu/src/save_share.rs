@@ -13,6 +13,11 @@
 //! A zip zipped again by hand (Windows' "Compress to ZIP file", with the
 //! export's folder around it) imports too, and so does a save folder put in
 //! `Saves` as it is (as the first test build exported them).
+//!
+//! A save file of the PS5 version put into `Saves` ([`crate::ps5save`]) is listed too.
+//! It is staged the same way and put in at the next start, but into the first free
+//! manual slot: it replaces nothing, and the saves as they are are zipped first all the
+//! same.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,6 +28,8 @@ pub const PARTS: [&str; 2] = ["saves", "storage"];
 const NEEDED: &str = "saves";
 /// Where an import waits for the next start, in `<data>\<title id>`.
 const PENDING: &str = "import-pending";
+/// Where a PS5 save file waits for the next start, in `<data>\<title id>` (the file itself).
+const PENDING_PS5: &str = "import-pending-ps5";
 /// Backups go here when the game folder cannot be written.
 const BACKUPS: &str = "save-backups";
 /// The game keeps its own settings (picture, controls, sound) in a save container of this name
@@ -313,8 +320,9 @@ pub fn export(data: &Path, share: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(to)
 }
 
-/// What `share` holds to import, newest first: its zip files, and save
-/// folders (with a `saves` folder) put there as they are.
+/// What `share` holds to import, newest first: its zip files, save
+/// folders (with a `saves` folder) put there as they are, and save files
+/// of the PS5 version ([`crate::ps5save::offered`]).
 pub fn exports(share: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(share) else { return Vec::new() };
     let mut found: Vec<(std::time::SystemTime, String)> = entries
@@ -324,7 +332,7 @@ pub fn exports(share: &Path) -> Vec<String> {
             if path.is_dir() {
                 path.join(NEEDED).is_dir()
             } else {
-                path.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"))
+                path.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip")) || crate::ps5save::offered(&path)
             }
         })
         .filter_map(|e| {
@@ -384,6 +392,11 @@ fn unzip(bytes: &[u8], to: &Path) -> io::Result<()> {
 /// place at the next start ([`start`]).
 pub fn stage(data: &Path, share: &Path, name: &str) -> io::Result<()> {
     let from = share.join(name);
+    if from.is_file() && crate::ps5save::offered(&from) {
+        return stage_ps5(data, &from);
+    }
+    // One import at a time: this one takes the place of a PS5 save that waited.
+    let _ = std::fs::remove_file(data.join(PENDING_PS5));
     let pending = data.join(PENDING);
     if pending.exists() {
         std::fs::remove_dir_all(&pending)?;
@@ -399,6 +412,72 @@ pub fn stage(data: &Path, share: &Path, name: &str) -> io::Result<()> {
         let _ = std::fs::remove_dir_all(&pending);
     }
     done
+}
+
+/// Stages a save file of the PS5 version to be put into a free slot at the next start
+/// ([`apply_ps5`]). It is checked now, so that the menu says why not before the game restarts
+/// ([`crate::ps5save::refused`] of the error).
+fn stage_ps5(data: &Path, from: &Path) -> io::Result<()> {
+    use crate::ps5save::{self, Refused};
+    let bytes = ps5save::read(from)?;
+    ps5save::check(&bytes)?;
+    let dir = ps5save::containers_dir(&data.join(NEEDED)).ok_or(Refused::NoSaves)?;
+    ps5save::free_slot(&dir).ok_or(Refused::Full)?;
+    // One import at a time: this one takes the place of a zip that waited.
+    let pending = data.join(PENDING);
+    if pending.exists() {
+        std::fs::remove_dir_all(&pending)?;
+    }
+    let part = data.join(format!("{PENDING_PS5}.part"));
+    std::fs::write(&part, &bytes)?;
+    std::fs::rename(&part, data.join(PENDING_PS5)).inspect_err(|_| drop(std::fs::remove_file(&part)))
+}
+
+/// Puts a staged PS5 save into the first free manual slot. The saves as they are are zipped
+/// first, as [`apply`] does (into `share`, else `<data>\save-backups`), and nothing is
+/// replaced. The slot (from 0), what the save is called, and the backup; `None` when none was
+/// staged. The staged file goes either way: one that cannot be imported is not tried again at
+/// every start (the file the player put into `Saves` stays there).
+pub fn apply_ps5(data: &Path, share: &Path, stamp: &str) -> io::Result<Option<(u32, String, PathBuf)>> {
+    use crate::ps5save::{self, Refused};
+    let pending = data.join(PENDING_PS5);
+    if !pending.is_file() {
+        return Ok(None);
+    }
+    let done = (|| -> io::Result<(u32, String, PathBuf)> {
+        let bytes = ps5save::read(&pending)?;
+        let dir = ps5save::containers_dir(&data.join(NEEDED)).ok_or(Refused::NoSaves)?;
+        ps5save::free_slot(&dir).ok_or(Refused::Full)?;
+        let name = format!("backup before PS5 import {stamp}");
+        let backup = match export(data, share, &name) {
+            Ok(to) => to,
+            Err(_) => export(data, &data.join(BACKUPS), &name)?,
+        };
+        let (slot, called) = ps5save::import_into(&bytes, &dir)?;
+        Ok((slot, called, backup))
+    })();
+    let _ = std::fs::remove_file(&pending);
+    done.map(Some)
+}
+
+/// The `import-ps5-save` command, for a game that is not running: `file` into the first free
+/// manual slot of the title that saved last under `data_root` (the data folder). The saves as
+/// they are are zipped into `<data>\<title id>\save-backups` first. What to tell the player.
+pub fn import_ps5_now(data_root: &Path, file: &Path, stamp: &str) -> Result<String, crate::ps5save::Refused> {
+    use crate::ps5save::{self, Refused};
+    let bytes = ps5save::read(file)?;
+    ps5save::check(&bytes)?;
+    let data = ps5save::title_dir(data_root).ok_or(Refused::NoSaves)?;
+    let dir = ps5save::containers_dir(&data.join(NEEDED)).ok_or(Refused::NoSaves)?;
+    ps5save::free_slot(&dir).ok_or(Refused::Full)?;
+    let backup = export(&data, &data.join(BACKUPS), &format!("backup before PS5 import {stamp}"))?;
+    let (slot, called) = ps5save::import_into(&bytes, &dir)?;
+    Ok(format!(
+        "Imported \"{called}\" into slot {} (in {}). Find it in the game's Load menu. The saves as they were are zipped to {}.",
+        slot + 1,
+        dir.display(),
+        backup.display()
+    ))
 }
 
 /// Moves the game's settings containers in `old` (the save being replaced) to the same places
@@ -478,17 +557,34 @@ pub fn start(data: &Path, game: &Path) -> Option<String> {
         std::env::set_var("VICTORY_SAVE_DATA", data);
         std::env::set_var("VICTORY_SAVE_SHARE", &share);
     }
+    let mut said = Vec::new();
     match apply(data, &share, &stamp()) {
-        Ok(None) => None,
+        Ok(None) => {}
         Ok(Some(backup)) => {
             tracing::info!(backup = %backup.display(), "save import: put in place; the save it replaced was zipped first");
-            Some(format!("save imported (the save it replaced was zipped to {})", backup.display()))
+            said.push(format!("save imported (the save it replaced was zipped to {})", backup.display()));
         }
         Err(e) => {
             tracing::warn!(error = %e, "save import: not put in place; the save is as it was");
-            Some(format!("the save import failed ({e}); the save is as it was"))
+            said.push(format!("the save import failed ({e}); the save is as it was"));
         }
     }
+    match apply_ps5(data, &share, &stamp()) {
+        Ok(None) => {}
+        Ok(Some((slot, called, backup))) => {
+            tracing::info!(slot = slot + 1, called, backup = %backup.display(), "PS5 save import: put into a free slot; the saves as they were zipped first");
+            said.push(format!(
+                "PS5 save \"{called}\" imported into slot {}: find it in the game's Load menu (the saves as they were are zipped to {})",
+                slot + 1,
+                backup.display()
+            ));
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "PS5 save import: not imported; the saves are as they were");
+            said.push(format!("the PS5 save import failed ({e}); the saves are as they were"));
+        }
+    }
+    (!said.is_empty()).then(|| said.join("; "))
 }
 
 #[cfg(test)]
@@ -666,6 +762,55 @@ mod tests {
         apply(&data, &share, "t").unwrap();
         assert_eq!(read(&data.join(SLOT)), "old");
         for f in [data, share] {
+            let _ = std::fs::remove_dir_all(f);
+        }
+    }
+
+    #[test]
+    fn a_ps5_save_file_goes_into_a_free_slot_and_replaces_nothing() {
+        use crate::ps5save::{Refused, refused};
+        let (data, share, fresh) = (folder("ps5"), folder("share-ps5"), folder("ps5-fresh"));
+        let dir = "saves/0009000000000001/00000000-0000-0000-0000-00007952987a";
+        let first = data.join(dir).join("SARC0000~f3a9b4e1a0576c96/v1/0");
+        put(&data.join(SLOT), "my profile");
+        put(&first, "my first slot");
+        std::fs::write(share.join("SARC0003"), crate::ps5save::save_file()).unwrap();
+        std::fs::write(share.join("sdimg_SARC0003"), vec![7u8; 4096]).unwrap();
+        std::fs::write(share.join("notes.txt"), b"not a save").unwrap();
+        let mut listed = exports(&share);
+        listed.sort();
+        assert_eq!(listed, ["SARC0003", "sdimg_SARC0003"]);
+        // The console's encrypted image: refused when picked, with the reason, and nothing waits.
+        let e = stage(&data, &share, "sdimg_SARC0003").unwrap_err();
+        assert!(matches!(refused(&e), Some(Refused::NotASave)), "{e}");
+        assert_eq!(apply_ps5(&data, &share, "t0").unwrap(), None);
+        // Where the game has not saved yet there is no folder to put it in.
+        let e = stage(&fresh, &share, "SARC0003").unwrap_err();
+        assert!(matches!(refused(&e), Some(Refused::NoSaves)), "{e}");
+        // Staged, then put in at the next start: into slot 2, the first one free.
+        stage(&data, &share, "SARC0003").unwrap();
+        assert_eq!(read(&first), "my first slot", "nothing changes while the game runs");
+        assert!(!staged(&data), "no zip waits");
+        let (slot, called, backup) = apply_ps5(&data, &share, "t1").unwrap().unwrap();
+        assert_eq!((slot, called.as_str()), (1, "Gear Up"));
+        assert_eq!(backup, share.join("backup before PS5 import t1.zip"));
+        let v1 = data.join(dir).join("SARC0001~f3a9b5e1a0576e49/v1");
+        assert_eq!(std::fs::read(v1.join("0")).unwrap(), crate::ps5save::save_file(), "the file as it is");
+        assert_eq!(std::fs::read(v1.join("1")).unwrap().len(), 296);
+        assert!(v1.join("manifest").is_file());
+        assert_eq!(read(&data.join(SLOT)), "my profile");
+        assert_eq!(read(&first), "my first slot");
+        assert_eq!(apply_ps5(&data, &share, "t2").unwrap(), None, "applied once");
+        assert!(share.join("SARC0003").is_file(), "the file put into Saves stays");
+        // One import at a time: a zip picked after a PS5 file takes its place, and the other way.
+        stage(&data, &share, "SARC0003").unwrap();
+        stage(&data, &share, "backup before PS5 import t1.zip").unwrap();
+        assert!(staged(&data));
+        assert_eq!(apply_ps5(&data, &share, "t3").unwrap(), None);
+        stage(&data, &share, "SARC0003").unwrap();
+        assert!(!staged(&data));
+        assert_eq!(apply_ps5(&data, &share, "t4").unwrap().unwrap().0, 2);
+        for f in [data, share, fresh] {
             let _ = std::fs::remove_dir_all(f);
         }
     }
