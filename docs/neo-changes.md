@@ -1140,3 +1140,46 @@ profiler, and A/B switches that flip while the game runs.
     parts on the wall's strip in the last screenshots), and 0 in 5 runs
     with it. That is no proof by itself; the cause and the other PC's
     count are.
+
+41. **The PS5 save import takes what an unmodified PS5 can give** (1 December).
+    Item 33's importer wanted the readable save file, and the only way to
+    one that its notes knew was a console with custom firmware. There is
+    another: earthonion's Garlic tools decrypt a PS5's saves through
+    volunteers' consoles ([GarlicTransfer](https://github.com/earthonion/GarlicTransfer)
+    copies them off an unmodified PS5 over the network, garlicsaves.com
+    decrypts them), and what they give is a zip of the console's own files.
+    The importer now takes that zip as it comes, from the command
+    (`victory import-ps5-save <zip>`) and from `Saves` through F1's IMPORT
+    SAVE:
+    - every story save in it (`sdimg_SAVEDATASARC0003/SARC0003`), the
+      autosave (the start of the 2 MB `sdimg_sce_sdmemory/memory.dat`) and
+      a save kept inside a tool's wrapper (`chives.dat`), also in a zip
+      inside the zip;
+    - of several copies of one slot the console's main copy, its backup
+      copy (`sce_bu`) only where the main one is damaged;
+    - each into the next free manual slot, all of them or none (too few
+      free slots are said before anything is written), the saves as they
+      are zipped first, nothing replaced.
+    **The value at 0x160 is known now**, and with it why item 33's fix was
+    needed: it is the header's own check value, the game's hash over the
+    header with those four bytes zero, seeded with 0x4BF672ED (worked out
+    by alfizari in GTA-6-Save-decrypt; read here in Noamb15's
+    gta6-ps5-to-victory, whose source also gave the zip's layout). The file
+    ends in a keyed code over header and data. A header with the slot
+    rewritten fits neither, which is the "Couldn't load". The check value
+    is now verified on import (a damaged or edited file is refused with
+    that reason); the keyed code needs the title's key, which this project
+    does not carry, so the file is still never changed.
+    **Tested** (1 December): the rule gives the stored check value for the
+    three files of a test save folder and not for one with its slot
+    rewritten; a zip laid out as Garlic Save Manager's export (an autosave
+    at the start of a 2 MB `memory.dat`, another as its backup copy, the
+    profile file, an encrypted image) imported with the command gives the
+    main copy without its padding, byte for byte, and the game lists and
+    loads it (the cell, 33.0 to 33.6 frames a second). The whole
+    `victory-gpu` suite passes (633, twelve of them the import's).
+    **Not tested:** a save that came from a PS5. Its header says platform 1
+    where an Xbox file says 2, and that cannot be changed here without the
+    key. ScarlettPort reports one such save loaded as it was; Noamb15's
+    converter rewrites it with the key and is the tool to use if that
+    turns out to matter, and for taking a save back to the PS5.

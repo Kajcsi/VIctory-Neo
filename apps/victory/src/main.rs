@@ -353,12 +353,14 @@ enum Command {
     /// it by itself then.
     #[cfg(windows)]
     GetMfg,
-    /// Bring a save over from the PS5 version of the game. FILE is the
-    /// readable save file (named SARC and four digits), copied out of the
-    /// console while the game has the save mounted: docs/ps5-save-import.md.
-    /// It goes into the first free manual slot: nothing is replaced, and
-    /// the saves as they are are zipped first. Run it with the game closed
-    /// (while it runs: put the file into Saves and use F1's IMPORT SAVE).
+    /// Bring saves over from the PS5 version of the game. FILE is what a PS5
+    /// save tool gives decrypted: the zip as it comes (Garlic Save Manager's
+    /// "Export All Decrypted", or garlicsaves.com's, which needs no modified
+    /// console), or one save file (named SARC and four digits):
+    /// docs/ps5-save-import.md. Each save goes into the next free manual
+    /// slot: nothing is replaced, and the saves as they are are zipped
+    /// first. Run it with the game closed (while it runs: put the file into
+    /// Saves and use F1's IMPORT SAVE).
     #[cfg(windows)]
     ImportPs5Save { file: PathBuf },
     /// Print the highest shader model the default GPU runs here (`play`

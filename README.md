@@ -166,9 +166,10 @@ monitor's refresh rate.
   are under `%LOCALAPPDATA%\victory`. (The one exception is yours to ask
   for: F1's EXPORT SAVE and IMPORT SAVE keep their zips in a `Saves` folder
   beside the game.)
-- **A save from the PS5 version can be brought over**, into a free slot:
-  [docs/ps5-save-import.md](docs/ps5-save-import.md). It needs a console
-  that can give the readable save file.
+- **Saves from the PS5 version can be brought over**, each into a free
+  slot: [docs/ps5-save-import.md](docs/ps5-save-import.md). The decrypted
+  zip that Garlic's tools give is taken as it comes, and those work with
+  an unmodified PS5.
 
 Other ways to run it (every option and its values: [launch options](#launch-options)):
 
@@ -612,14 +613,16 @@ game. The full list, with the numbers of each, is in
 - **A pipeline cache left by other launches is dropped once** (it drew a
   shirt without its print), and **the Series S profile keeps the title's
   own upscaler** where no DLSS is set up (28.5 to 30.9).
-- **A save from the PS5 version, continued here**
-  ([how](docs/ps5-save-import.md)): `victory import-ps5-save <file>`, or the
-  file put into `Saves` and picked in F1's IMPORT SAVE. Ported from
-  [ScarlettPort](https://github.com/ZigZagBoi1/ScarlettPort), which worked
-  the format out, with one fix: the file is left as it is, where the
-  original rewrites the slot in it and the game then answers "Couldn't
-  load" (tried here in both forms). Not yet tried with a file from a real
-  console.
+- **Saves from the PS5 version, continued here**
+  ([how](docs/ps5-save-import.md)): `victory import-ps5-save <zip or file>`,
+  or the zip put into `Saves` and picked in F1's IMPORT SAVE. It takes the
+  decrypted export of a PS5 save tool as it comes (Garlic Save Manager's,
+  or garlicsaves.com's for an unmodified PS5), every story save in it and
+  the autosave, each into a free slot. Ported from
+  [ScarlettPort](https://github.com/ZigZagBoi1/ScarlettPort) with one fix:
+  the file is left as it is, where the original rewrites the slot in it
+  and the game then answers "Couldn't load" (tried here in both forms).
+  Not yet tried with a save that came from a real console.
 - **Carried pull requests** of that tree and of this one, with what each
   measured here: see the list and [Built on](#built-on).
 

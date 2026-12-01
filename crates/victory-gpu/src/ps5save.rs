@@ -10,9 +10,15 @@
 //! that repeat a few of the file's fields and carry two check values. The game lists a slot only
 //! when both check values are right, so the header is built here the way the game builds it.
 //!
-//! The file has to be the readable one, copied out of the console while the game has the save
-//! mounted (docs/ps5-save-import.md). The `sdimg_*` files in the console's save folder are
-//! encrypted images and cannot be used.
+//! The file has to be the readable one (docs/ps5-save-import.md): the decrypted export of a PS5
+//! save tool, which needs no modified console (Garlic Save Manager's zip, or garlicsaves.com's),
+//! or the file copied out of the console while the game has the save mounted. The `sdimg_*`
+//! files in the console's save folder are encrypted images and cannot be used.
+//!
+//! The save file has a check value of its own over its header (at 0x160) and a keyed code over
+//! header and data at its end. The first is checked here (the rule is alfizari's, from
+//! GTA-6-Save-decrypt, by way of Noamb15's gta6-ps5-to-victory); the second needs the title's
+//! key, which this project does not carry, and is the reason the file is never changed here.
 use std::path::{Path, PathBuf};
 
 /// What a save file starts with.
@@ -28,6 +34,11 @@ const MANUAL_SLOTS: u32 = 15;
 const BLOBS: [&str; 2] = ["Save Game Data", "Save Game Header"];
 /// Largest file taken for a save (the runtime's own limit for one container update).
 const MAX_SAVE: u64 = 16 << 20;
+/// Where the file's header keeps its own check value, and the seed of that hash.
+const FILE_CHECK: usize = 0x160;
+const FILE_CHECK_SEED: u32 = 0x4BF6_72ED;
+/// What a save tool's wrapper around the console's own file starts with (`chives.dat`).
+const WRAPPER: &[u8; 8] = b"SLAYER1\0";
 
 /// Why a file was not imported.
 #[derive(Debug)]
@@ -36,6 +47,8 @@ pub enum Refused {
     NotASave,
     /// Its own length field disagrees with its length.
     Incomplete,
+    /// Its header's own check value does not fit its header.
+    Damaged,
     /// The game's settings or profile file.
     NotASlot,
     /// All fifteen manual slots hold something.
@@ -53,6 +66,7 @@ impl Refused {
         match self {
             Refused::NotASave => "IMPORT FAILED: NOT A READABLE PS5 SAVE (SDIMG IS ENCRYPTED)",
             Refused::Incomplete => "IMPORT FAILED: THAT SAVE FILE IS CUT SHORT. COPY IT AGAIN",
+            Refused::Damaged => "IMPORT FAILED: THAT SAVE FILE IS DAMAGED OR WAS EDITED",
             Refused::NotASlot => "IMPORT FAILED: THAT IS THE SETTINGS FILE, NOT A SAVE SLOT",
             Refused::Full => "IMPORT FAILED: ALL 15 SLOTS ARE TAKEN. DELETE ONE IN GAME",
             Refused::NoSaves => "IMPORT FAILED: LET THE GAME SAVE ONCE FIRST, THEN IMPORT",
@@ -65,12 +79,17 @@ impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Refused::NotASave => f.write_str(
-                "this is not a readable save file (it does not start with ASAV). The sdimg_ files from the console are \
-                 encrypted; copy the save out while the game has it mounted (docs/ps5-save-import.md)",
+                "no readable PS5 save was found there (a save file starts with ASAV). The sdimg_ files from the console and a \
+                 save tool's plain export are encrypted: use the tool's decrypted export, as it comes \
+                 (docs/ps5-save-import.md)",
             ),
             Refused::Incomplete => f.write_str(
                 "this save file is incomplete (it was copied while the game was still writing it). Copy it again while \
                  loading the save",
+            ),
+            Refused::Damaged => f.write_str(
+                "this save file is damaged or was edited (its header's check value does not fit). Export it from the console \
+                 again, and do not change it",
             ),
             Refused::NotASlot => f.write_str(
                 "this is the game's settings or profile file, not a save slot. Pick the file named SARC and four digits",
@@ -130,18 +149,80 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
-/// Whether the bytes are a save slot's file, whole.
-pub fn check(file: &[u8]) -> Result<(), Refused> {
+/// The header's own check value (its bytes 0x160..0x164): the game's hash over the header with
+/// those four bytes zero, seeded.
+pub fn file_check(header: &[u8]) -> u32 {
+    let mut h = header[..FILE_HEADER].to_vec();
+    h[FILE_CHECK..FILE_CHECK + 4].fill(0);
+    hash(&h, FILE_CHECK_SEED)
+}
+
+/// The console's own file inside a save tool's wrapper, if `data` is one (`SLAYER1`, a 32-bit
+/// version, then entries of a 32-bit name length, the name, a 64-bit size and the data), else
+/// `data` itself.
+pub fn unwrapped(data: &[u8]) -> &[u8] {
+    if !data.starts_with(WRAPPER) {
+        return data;
+    }
+    let mut at = 12usize;
+    while let Some(len) = data.get(at..at + 4) {
+        at += 4 + u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
+        let Some(size) = data.get(at..at.saturating_add(8)) else { break };
+        let size = u64::from_le_bytes(size.try_into().unwrap_or([0; 8])) as usize;
+        at += 8;
+        let Some(body) = at.checked_add(size).and_then(|end| data.get(at..end)) else { break };
+        if body.starts_with(MAGIC) {
+            return body;
+        }
+        at += size;
+    }
+    data
+}
+
+/// The save in `file`, exactly: a save slot's file, whole, with its header's check value right,
+/// and without what follows it (the console keeps its autosave at the start of a file of
+/// 2 MB).
+pub fn whole(file: &[u8]) -> Result<&[u8], Refused> {
     if file.len() < FILE_HEADER || &file[..4] != MAGIC {
         return Err(Refused::NotASave);
     }
-    if u32_at(file, 0x168) as usize != file.len() {
+    let stored = u32_at(file, 0x168) as usize;
+    if stored < FILE_HEADER || stored > file.len() {
         return Err(Refused::Incomplete);
     }
     if u32_at(file, 8) != 1 {
         return Err(Refused::NotASlot);
     }
-    Ok(())
+    if u32_at(file, FILE_CHECK) != file_check(file) {
+        return Err(Refused::Damaged);
+    }
+    Ok(&file[..stored])
+}
+
+/// Whether the bytes are a save slot's file, whole ([`whole`]).
+pub fn check(file: &[u8]) -> Result<(), Refused> {
+    whole(file).map(|_| ())
+}
+
+/// The story saves among a save tool's files (`name`, bytes), one for each slot the console had,
+/// in the slots' order: the console's own files (`sdimg_SAVEDATASARC0003/SARC0003`, the autosave
+/// in `sdimg_sce_sdmemory/memory.dat`, a copy inside `chives.dat`), each whole and undamaged. Of
+/// several copies of one slot the console's backups (`sce_bu`) come last, and the newest first.
+pub fn from_entries(entries: &[(String, Vec<u8>)]) -> Vec<Vec<u8>> {
+    let mut found: std::collections::BTreeMap<[u8; 8], ((bool, u64), &[u8])> = std::collections::BTreeMap::new();
+    for (name, data) in entries {
+        let Ok(save) = whole(unwrapped(data)) else { continue };
+        let slot: [u8; 8] = save[0x128..0x130].try_into().unwrap_or([0; 8]);
+        if !slot.starts_with(b"SARC") {
+            continue;
+        }
+        let main = !name.replace('\\', "/").to_ascii_lowercase().contains("sce_bu");
+        let when = u64::from_le_bytes(save[0x20..0x28].try_into().unwrap_or([0; 8]));
+        if found.get(&slot).is_none_or(|(rank, _)| (main, when) > *rank) {
+            found.insert(slot, ((main, when), save));
+        }
+    }
+    found.into_values().map(|(_, save)| save.to_vec()).collect()
 }
 
 /// What the save calls itself (its mission or place).
@@ -160,8 +241,7 @@ pub fn title(file: &[u8]) -> String {
 /// the two rewritten). Untouched, the same file loads from that slot. A value inside the file at
 /// 0x160, which is none of the hashes tried, may be what covers them.
 pub fn convert(file: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Refused> {
-    check(file)?;
-    let data = file.to_vec();
+    let data = whole(file)?.to_vec();
     let mut h = [0u8; HEADER];
     h[0..4].copy_from_slice(&HEADER_KIND.to_le_bytes());
     h[4..8].copy_from_slice(&(data.len() as u32).to_le_bytes());
@@ -237,14 +317,14 @@ fn unused(container: &Path) -> bool {
     }
 }
 
-/// The first manual slot nothing in `dir` uses. A slot is taken by its container with anything
+/// The manual slots nothing in `dir` uses. A slot is taken by its container with anything
 /// finished in it, by a container in the runtime's older layout (a folder named just `SARC0000`,
 /// which the runtime converts, and then deletes, when the game next opens the saves) and by any
 /// other entry of that slot's name (`SARC0000~<hash>.gone` and the like).
-pub fn free_slot(dir: &Path) -> Option<u32> {
+pub fn free_slots(dir: &Path) -> Vec<u32> {
     let names: Vec<String> =
         std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    (0..MANUAL_SLOTS).find(|&s| {
+    (0..MANUAL_SLOTS).filter(|&s| {
         let name = slot_name(s);
         let ours = container_folder(&name);
         let prefix = format!("{name}~");
@@ -257,6 +337,12 @@ pub fn free_slot(dir: &Path) -> Option<u32> {
         });
         !taken
     })
+    .collect()
+}
+
+/// The first manual slot nothing in `dir` uses ([`free_slots`]).
+pub fn free_slot(dir: &Path) -> Option<u32> {
+    free_slots(dir).first().copied()
 }
 
 /// Writes `bytes` to `path` and has them on the disk before returning, as the runtime does.
@@ -324,6 +410,21 @@ pub fn import_into(bytes: &[u8], dir: &Path) -> Result<(u32, String), Refused> {
     Ok((slot, title(bytes)))
 }
 
+/// [`import_into`] for each of `saves`, in order, each into the next free manual slot: all of
+/// them or none (too few free slots are told before anything is written).
+pub fn import_all(saves: &[Vec<u8>], dir: &Path) -> Result<Vec<(u32, String)>, Refused> {
+    for save in saves {
+        check(save)?;
+    }
+    if saves.is_empty() {
+        return Err(Refused::NotASave);
+    }
+    if free_slots(dir).len() < saves.len() {
+        return Err(Refused::Full);
+    }
+    saves.iter().map(|save| import_into(save, dir)).collect()
+}
+
 /// A small save file as the consoles write them (the tests' own: no game data).
 #[cfg(test)]
 pub(crate) fn save_file() -> Vec<u8> {
@@ -342,6 +443,20 @@ pub(crate) fn save_file() -> Vec<u8> {
     let len = f.len() as u32;
     f[0x168..0x16c].copy_from_slice(&len.to_le_bytes());
     f[FILE_HEADER..].iter_mut().enumerate().for_each(|(i, b)| *b = (i * 37) as u8);
+    let check = file_check(&f);
+    f[FILE_CHECK..FILE_CHECK + 4].copy_from_slice(&check.to_le_bytes());
+    f
+}
+
+/// [`save_file`] as slot `slot` of the console, saved at `when`.
+#[cfg(test)]
+pub(crate) fn save_file_of(slot: u32, when: u32) -> Vec<u8> {
+    let mut f = save_file();
+    f[0x128..0x130].copy_from_slice(format!("SARC{slot:04}").as_bytes());
+    f[0x15c..0x160].copy_from_slice(&slot.to_le_bytes());
+    f[0x20..0x24].copy_from_slice(&when.to_le_bytes());
+    let check = file_check(&f);
+    f[FILE_CHECK..FILE_CHECK + 4].copy_from_slice(&check.to_le_bytes());
     f
 }
 
@@ -402,11 +517,24 @@ mod tests {
         let mut cut = save_file();
         cut.truncate(FILE_HEADER + 10);
         assert!(matches!(check(&cut), Err(Refused::Incomplete)));
+        // The console's autosave: the save at the start of a larger file. It is taken, without
+        // what follows it.
+        let mut padded = save_file();
+        padded.resize(64 << 10, 0);
+        assert_eq!(whole(&padded).unwrap(), save_file());
+        assert_eq!(convert(&padded).unwrap().0, save_file());
         let mut settings = save_file();
         settings[8] = 2;
         assert!(matches!(check(&settings), Err(Refused::NotASlot)));
+        // A header changed after the console wrote it: its own check value no longer fits.
+        let mut edited = save_file();
+        edited[0x12f] ^= 1;
+        assert!(matches!(check(&edited), Err(Refused::Damaged)));
+        let mut marked = save_file();
+        marked[FILE_CHECK] ^= 1;
+        assert!(matches!(check(&marked), Err(Refused::Damaged)));
         // What the menu shows of each fits its line (60 letters).
-        for r in [Refused::NotASave, Refused::Incomplete, Refused::NotASlot, Refused::Full, Refused::NoSaves, Refused::Taken(0)] {
+        for r in [Refused::NotASave, Refused::Incomplete, Refused::Damaged, Refused::NotASlot, Refused::Full, Refused::NoSaves, Refused::Taken(0)] {
             assert!(r.note().len() <= 60, "{}", r.note());
         }
     }
@@ -508,6 +636,76 @@ mod tests {
         }
         assert!(matches!(import_into(&save_file(), &dir), Err(Refused::Full)));
         assert!(!dir.join(container_folder("SARC0015")).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What a save tool's decrypted export holds, as its zip names it.
+    fn tool_files() -> Vec<(String, Vec<u8>)> {
+        let mut autosave = save_file_of(15, 500);
+        autosave.resize(32 << 10, 0);
+        let mut wrapped = b"SLAYER1\0".to_vec();
+        wrapped.extend_from_slice(&1u32.to_le_bytes());
+        for (name, data) in [("note", b"hello".to_vec()), ("SARC0004", save_file_of(4, 400))] {
+            wrapped.extend_from_slice(&(name.len() as u32).to_le_bytes());
+            wrapped.extend_from_slice(name.as_bytes());
+            wrapped.extend_from_slice(&(data.len() as u64).to_le_bytes());
+            wrapped.extend_from_slice(&data);
+        }
+        let mut profile = save_file_of(0, 1);
+        profile[8] = 3;
+        let mut broken = save_file_of(2, 300);
+        broken[0x30] ^= 1;
+        vec![
+            ("PPSA38500/".to_owned(), Vec::new()),
+            ("PPSA38500/sdimg_SAVEDATASARC0001/SARC0001".to_owned(), save_file_of(1, 100)),
+            ("PPSA38500/sdimg_SAVEDATASARC0001/chives.json".to_owned(), b"{}".to_vec()),
+            // The console's backup copy of the same slot, newer: the main copy is taken all the same.
+            ("PPSA38500/sdimg_sce_bu_SAVEDATASARC0001/SARC0001".to_owned(), save_file_of(1, 900)),
+            // A slot whose main copy is damaged: its backup is taken.
+            ("PPSA38500/sdimg_SAVEDATASARC0002/SARC0002".to_owned(), broken),
+            ("PPSA38500/sdimg_sce_bu_SAVEDATASARC0002/SARC0002".to_owned(), save_file_of(2, 250)),
+            ("PPSA38500/sdimg_SAVEDATASARC0004/chives.dat".to_owned(), wrapped),
+            ("PPSA38500/sdimg_sce_sdmemory/memory.dat".to_owned(), autosave),
+            ("PPSA38500/sdimg_SAVEDATAPlayer/Player".to_owned(), profile),
+            ("PPSA38500/sdimg_SAVEDATA00/empty".to_owned(), Vec::new()),
+        ]
+    }
+
+    #[test]
+    fn a_save_tools_export_gives_each_slot_once() {
+        let saves = from_entries(&tool_files());
+        let slots: Vec<&[u8]> = saves.iter().map(|s| &s[0x128..0x130]).collect();
+        assert_eq!(slots, [b"SARC0001", b"SARC0002", b"SARC0004", b"SARC0015"]);
+        let when = |s: &[u8]| u32_at(s, 0x20);
+        assert_eq!(saves.iter().map(|s| when(s)).collect::<Vec<_>>(), [100, 250, 400, 500]);
+        // The autosave without the rest of its 2 MB file, and every one whole.
+        assert!(saves.iter().all(|s| s.len() == FILE_HEADER + 64 && check(s).is_ok()));
+        assert!(from_entries(&[("readme.txt".to_owned(), b"nothing".to_vec())]).is_empty());
+    }
+
+    #[test]
+    fn all_of_an_export_go_in_or_none() {
+        let root = tmp("all");
+        let dir = root.join("config");
+        // Slots 1 and 3 are taken: four saves go into 2, 4, 5 and 6.
+        for taken in [0, 2] {
+            std::fs::create_dir_all(dir.join(container_folder(&slot_name(taken))).join("v1")).unwrap();
+        }
+        let saves = from_entries(&tool_files());
+        let done = import_all(&saves, &dir).unwrap();
+        assert_eq!(done.iter().map(|d| d.0).collect::<Vec<_>>(), [1, 3, 4, 5]);
+        // Each file as the console wrote it, whatever slot it names.
+        let file = std::fs::read(dir.join(container_folder("SARC0005")).join("v1").join("0")).unwrap();
+        assert_eq!(&file[0x128..0x130], b"SARC0015");
+        assert_eq!(file, saves[3]);
+        // Too few slots left for all four: none is written.
+        for taken in 6..MANUAL_SLOTS - 3 {
+            std::fs::create_dir_all(dir.join(container_folder(&slot_name(taken))).join("v1")).unwrap();
+        }
+        let before = std::fs::read_dir(&dir).unwrap().count();
+        assert!(matches!(import_all(&saves, &dir), Err(Refused::Full)));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), before);
+        assert!(matches!(import_all(&[], &dir), Err(Refused::NotASave)));
         let _ = std::fs::remove_dir_all(&root);
     }
 }
