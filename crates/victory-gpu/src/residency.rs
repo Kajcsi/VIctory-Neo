@@ -103,8 +103,44 @@ fn next_pressure(was: bool, physical: u64, commit: u64) -> bool {
     }
 }
 
+/// When [`refresh`] last looked (`crate::host::coarse_ms`; 0: not yet).
+static LOOKED: AtomicU64 = AtomicU64::new(0);
+
+/// The look at the PC's memory while nothing is submitted. [`refresh`] is made by the
+/// submissions' sweep, and where the world loads the title can go a long while without a
+/// submission. In a run of the prologue's cell on 30 November 2026 the PC's free memory fell
+/// from 9 GB to 364 MB in forty seconds of such a load, with the process at 45 GB and nothing
+/// handed back, because nothing looked (the run before it had left 10 GB less free than
+/// usual). So a thread of its own makes the hand-back's look ([`trim::look`]) once a second
+/// whenever the sweep has not for two. It only looks: what is handed back, and when, is
+/// decided there as before.
+#[cfg(not(test))]
+fn watch_while_idle() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let spawned = std::thread::Builder::new().name("victory-memory-watch".into()).spawn(|| {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let now = crate::host::coarse_ms();
+                if now.saturating_sub(LOOKED.load(Ordering::Relaxed)) < 2_000 {
+                    continue;
+                }
+                if let Some(status) = memory_status() {
+                    trim::look(status.ullAvailPhys, status.ullTotalPhys);
+                }
+            }
+        });
+        if let Err(error) = spawned {
+            tracing::warn!(target: "victory_gpu::memory", %error, "no thread to look at the PC's memory while nothing is submitted");
+        }
+    });
+}
+
 /// Called by the once-per-second submission sweep. A failed sample keeps the last good state.
 pub(crate) fn refresh() {
+    LOOKED.store(crate::host::coarse_ms().max(1), Ordering::Relaxed);
+    #[cfg(not(test))]
+    watch_while_idle();
     let Some(status) = memory_status() else { return };
     let (physical, commit) = (status.ullAvailPhys, status.ullAvailPageFile);
     HEADROOM.store(physical.min(commit), Ordering::Relaxed);

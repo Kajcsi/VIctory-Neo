@@ -120,6 +120,15 @@ is there to avoid.
    later the process was at 5.5 GB and the run went on at 33 frames a second.
    Before this, a play session on the test PC with other programs open ran
    down to 2.6 GB free and stood still for 17 seconds.
+   From 1 December a thread of its own makes this look once a second while
+   nothing is submitted. Until then the look was made by the submissions'
+   sweep, and the world's load can go half a minute without a submission:
+   that is when the memory runs out. In a start that translated every
+   shader anew while the world loaded, `main` handed back at 922 MB free
+   (a frame happened to be submitted) and ran the cell at 21.5 frames a
+   second for the rest of the run; an earlier such run reached 281 MB and
+   was stopped. With the thread the hand-back came at 1,958 and 1,734 MB
+   free, where the rule allows it at once, and both runs went on at 33.5.
 3. **Waits for the display driver.** Nothing is taken out of the process
    while pipelines are being made: for its size only after a minute without
    one, when short after ten seconds, or at once below a third of the line.

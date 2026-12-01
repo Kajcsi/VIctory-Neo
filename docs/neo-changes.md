@@ -1019,3 +1019,33 @@ profiler, and A/B switches that flip while the game runs.
     first launches are slow until the preload has been run once more.
     (In the house the game sometimes leaves the couch for a cutscene by
     itself, with either build; only runs that stayed are in the table.)
+
+37. **The hand-back looks while nothing is drawn** (1 December). The look
+    that hands the process's untouched memory back when the PC runs short
+    was made by the submissions' once-a-second sweep. Where the world loads
+    the title can go half a minute without a submission, and that is when
+    the process is at its largest (45 GB here): nothing looked, and the PC
+    ran dry. A run of the day reached 281 MB free with the process at
+    46.7 GB and nothing handed back. A thread of its own
+    (`victory-memory-watch`, `residency.rs`) now makes the same look once a
+    second whenever the sweep has not for two; what is handed back, and
+    when, is decided as before. The change was written on 30 November for
+    the upstream merge branch and held back from `main`, where one run
+    with it ended in the title's own stall crash half a minute after a
+    hand-back; since item 32 that stall is waited out, so it can come here.
+    **Tested** in the case that ran the PC dry: a start with an empty
+    shader cache, so that every shader is translated while the world loads
+    (2560x1440, DLSS performance, FSR 3 frame generation, 46 GB free at the
+    start):
+
+    | | handed back at | stood still | the cell afterwards |
+    |---|---|---|---|
+    | `main` | 922 MB free (44.6 to 9.3 GB in 6.2 s) | 27, 23 and 23 s | 21.5 frames a second to the end of the run |
+    | with the thread | 1,958 MB free (44.6 to 3.6 GB in 4.7 s) | 39, 27 and 16 s | 33.5 |
+    | with the thread, again | 1,734 MB free (44.9 to 5.9 GB in 5.7 s) | 29 s | 33.5 |
+
+    One run of `main` and two with the thread: it shows the look coming
+    when the rule allows it (at once below a third of the line, 2,103 MB
+    here) and not when a frame happens to be submitted; it does not make
+    the load's own stalls shorter. An ordinary run with the thread: 33.6
+    frames a second, the picture the same.
