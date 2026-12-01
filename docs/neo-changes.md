@@ -868,3 +868,29 @@ profiler, and A/B switches that flip while the game runs.
     32.9 to 33.0 frames a second with it, 33.1 without. Not measured: a
     processor of 6 cores, and whether the plain priority is enough on the
     9700K (its owner is comparing the four settings there).
+
+32. **The game no longer ends itself after a long stall** (1 December;
+    upstream's fix, carried). The title has a watchdog thread that ends the
+    process when its heartbeat has not changed for 30 one-second ticks, by
+    a write to address 0 at `+0x23cf683`, which reads as a crash. Under this
+    layer a stall that long is usually one the game would get through: the
+    driver compiling the world's pipelines, a hand-back of memory at the
+    wrong moment (a run of `main` here ended that way on 30 November, 30 s
+    after a hand-back at 1.9 GB free), a slow disk. Most of the reports
+    titled "VIctory-Neo: Failed" end at that address after a freeze.
+    Upstream found the watchdog's own quit flag (bit 0 of the byte at
+    `+0x71b6340`; trustno1-coder/VIctory-NVIDIA `aee4c45a`, by icdmkg2, from
+    its issue 1428) and sets it, twice a second, only where the image has
+    the trap's bytes where they were found. That function is taken as it is
+    (`quiet_title_watchdog` in `run.rs`), called in every build.
+    `VICTORY_TITLE_WATCHDOG=1` leaves the title's watchdog alone.
+    **Tested by making the stall.** In the prologue's cell the layer's
+    submitting thread was held still for 40 s from outside
+    (`SuspendThread`), so no frame began. `main` before this: ended at
+    `+0x23cf683`, 30 s in. With it: the log says "no frame has begun for
+    10 s", the thread is let go, and the run goes on to its end with ten
+    more frame-rate lines. Without a stall nothing changes: 33.1 frames a
+    second in the cell where `main` made 33.2, the picture the same.
+    What it does not do: make a stall shorter, or tell a stall that would
+    end from one that never does. A game that hangs for good now has to be
+    closed by hand (its window, or the Task Manager).

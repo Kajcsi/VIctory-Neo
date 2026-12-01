@@ -141,12 +141,17 @@ monitor's refresh rate.
   The first start translates the title's shaders (minutes) and the driver
   compiles each pipeline the first time it is drawn. Each launch writes down
   what it needed, so it gets smoother over the first two or three.
-- **A launch may end while it loads** (the title's own exit after a frame
-  of half a minute: a write to address 0 at `+0x23cf683` in the log). It
-  happens most on the first start of a new build; start it again. From
-  30 November the log says what stood still (every thread's stack after ten
-  seconds without a frame). The one caught so far was the display driver at
-  its own shader cache while the world's pipelines were first drawn:
+- **A launch may stand still for a long while as it loads, and no longer
+  ends for it.** The title ends itself when no frame has begun for half a
+  minute (a write to address 0 at `+0x23cf683` in the log: most "Failed"
+  reports are this). From 1 December its watchdog is told to stand down, so
+  such a stall is waited out and the game goes on
+  (`--set VICTORY_TITLE_WATCHDOG=1` leaves the title's own behaviour).
+  Tried here with a stall of 40 seconds made on purpose: the build before
+  ended at `+0x23cf683`, this one played on. A stall is still a stall: the
+  log says what stood still (every thread's stack after ten seconds without
+  a frame). The one caught so far was the display driver at its own shader
+  cache while the world's pipelines were first drawn:
   [docs/memory.md](docs/memory.md).
 - **The first start asks once whether to download NVIDIA's DLSS files**
   (RTX cards). Either way works: in the cell DLSS Quality measured 31.4 and
