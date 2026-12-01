@@ -55,6 +55,19 @@ will play with:
 target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --preload
 ```
 
+**Prepare selected mesh pipelines on the playing device.** If the same scene
+still stalls on a mesh pipeline with static samplers, run it once with
+`VICTORY_PIPELINE_BOOK=1`, `VICTORY_PIPELINE_WAIT_REPORT=1` and
+`VICTORY_LOG=warn,victory_gpu::pipeline=info`. In the log, look for a
+`slow host mesh pipeline call` with `accepted=true` and a positive
+`static_samplers` count. Copy its 32-digit hexadecimal `recipe` value to a
+plain text file, one key per line, up to eight distinct keys. On the next
+run, use the same pipeline cache and set `VICTORY_LIVE_MESH_KEYS` to that
+file's path. This moves creation of matching pipelines to startup. The
+`process-local static mesh pipelines at startup` line reports how many
+were prepared. A `process-local mesh pipeline hit` confirms the first
+reuse of each pipeline during play.
+
 **The numbers at the top** are the Series X profile at 2560x1440 from a 1280x720
 scene, with frame generation:
 

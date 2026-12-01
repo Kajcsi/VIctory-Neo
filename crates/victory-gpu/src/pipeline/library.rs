@@ -286,6 +286,11 @@ pub(crate) fn with_static_samplers(samplers: bool) -> StaticSamplers {
     StaticSamplers(STATIC_SAMPLERS.replace(samplers && !static_samplers_kept()))
 }
 
+/// A precreated mesh PSO is only valid on the device/process which made it.
+pub(super) fn without_disk_library() -> StaticSamplers {
+    StaticSamplers(STATIC_SAMPLERS.replace(true))
+}
+
 /// While it lives, the pipelines this thread makes skip the library if they
 /// have static samplers ([`with_static_samplers`]); the setting before it
 /// comes back when it is dropped.
