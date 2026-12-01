@@ -570,6 +570,12 @@ game. The full list, with the numbers of each, is in
   frames a second in the cell on the Series S profile, about half of it
   from where the threads run on a processor of two dies.
 - **The game keeps its speed above 30 frames a second**, up to 60 rendered.
+- **Less work for an NVIDIA card in every translated shader** (1 December,
+  from foxhound): the console's max, min, median and "legacy" product are
+  written in the card's own operations where those give the same bits.
+  33.9 frames a second in the cell where it was 33.2 to 33.3. **The first
+  start after this update translates the shaders again and the driver
+  compiles its pipelines again: run the preload once more.**
 - **Rooms without the white glow**: reflections indoors and the dust in the
   air are held to the light around them.
 - **2560x1440**: the interface at the right size, and the Series S profile

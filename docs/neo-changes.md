@@ -972,3 +972,50 @@ profiler, and A/B switches that flip while the game runs.
     another process commit memory without touching it until 34 GB were
     left: the line came, with those figures; a start with 82 GB left printed
     none. The line's wording is unit tested with the reporter's figures.
+
+36. **On NVIDIA cards, four of the console's float operations in the
+    card's own forms** (1 December; ported from foxhound). The console's
+    `v_max`/`v_min` (which order -0 below +0), `v_med3` and the "legacy"
+    products `v_mul_legacy`, `v_mac_legacy`, `v_mad_legacy` (0 times
+    anything is 0) were spelled out for every host in four to seven
+    operations each. readmet3xt-lab/foxhound's `9b11fac5` writes them, on
+    an NVIDIA host only, as the host's FMax and FMin, a minimum of a
+    maximum, and a product with one compare of its factors, each form kept
+    only where it gives the console's bits on the card; AMD's RDNA cards
+    keep the forms they had, other hosts the spelled-out ones.
+    `VICTORY_HOST_FLOAT=0` is as before (a set of bits picks some: 1 max
+    and min, 2 the legacy product, 4 med3, 16 the legacy zero asked of the
+    factors). Ported as it is; its test runs only on an NVIDIA card here
+    (on a software adapter the host's own FMax need not order the zeros
+    that way).
+    **Measured** (1 December, RTX 3090 Ti, 2560x1440, DLSS performance,
+    FSR 3 frame generation; `main` and this in turn, each with its own
+    shader cache, this one's pipelines compiled by three runs before):
+
+    | | `main` | with the forms |
+    |---|---|---|
+    | the cell, standing, frames a second | 33.3, 33.2 (33.0 to 33.3 over eight runs of the day) | 33.9, 33.9 (and 33.9 in a run before) |
+    | the same, median frame | 29.6, 29.7 ms | 29.2, 29.1 ms |
+    | the walk with camera turns, frames a second | 28.3 (27.5 to 28.6 over four) | 28.8, 29.0 |
+    | the same, frames over 50 ms in the minute | 50 (35 to 50) | 42, 39 |
+    | the same, the card's part of a long frame | 9.0 ms (6.3 and 8.0 in two runs before, 37 in one with a stall of the card) | 5.0, 2.3 ms |
+    | the first house, on the couch, frames a second | 28.0, 28.7 (28.4 the day before) | 27.8 to 28.5 over four |
+
+    So a little faster where the card is the limit and the same where the
+    layer's own preparing is (the house). Foxhound measured more on an
+    RTX 4070 SUPER in a city capture: the title's pipelines from 50.7 to
+    40.3 ms of the card in two replays of four, nothing in the other two.
+    **The picture:** `host_forms_give_what_the_spelled_out_ones_give`
+    passes on the RTX 3090 Ti (every form against the spelled-out one, to
+    the bit, over 169 pairs of numbers with zeros of both signs,
+    infinities, a number below the normal range and no-number); the cell's
+    last screenshots of two runs each differ between the two builds by 1.3
+    to 5.6 levels of 255 on average over 8 x 6 parts, and by 2.6 between
+    two runs of `main` and 4.3 between two of this. All 25,782 shaders
+    translate, with the same 203 exceptions.
+    **What it costs: the shader cache is keyed on this.** The first start
+    of this build on an NVIDIA card translates every shader again (81 s
+    here on 32 threads) and the driver compiles its pipelines again, so the
+    first launches are slow until the preload has been run once more.
+    (In the house the game sometimes leaves the couch for a cutscene by
+    itself, with either build; only runs that stayed are in the table.)
