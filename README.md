@@ -16,11 +16,11 @@ change in the game, and keeps what holds.
 > affiliated with or endorsed by the title's developer or publisher, nor by
 > NVIDIA or AMD. See [docs/asset-policy.md](docs/asset-policy.md).
 
-## Where it stands (30 November 2026)
+## Where it stands (1 December 2026)
 
 | | |
 |---|---|
-| **Runs** | The boot screens, the account picker, the opening cutscene and the prologue's cell, in order; the first house and its deck from a save. Further play is the work of the projects this is built on (to the first boat mission) and is not measured here yet. |
+| **Runs** | Measured here: the boot screens, the account picker, the opening cutscene and the prologue's cell, in order; the first house and its deck from a save. Players report hours of chapter 1 and the open city ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10), [issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43)); that is not measured here. |
 | **Speed** | On an RTX 3090 Ti with a Ryzen 9 9950X3D: **33 to 34** frames a second rendered and **66 to 68** shown at 2560x1440; **38 to 39** at 1920x1080 on the Series S profile. [The table](#frame-rates) has the scenes. |
 | **Picture** | Characters, hair, clothes, textures, sky, sun and shadows are drawn. Mirrors reflect. On an NVIDIA card no shader of the title is left untranslated. |
 | **Light** | The title's own ray tracing does not run fast enough yet. An estimate stands in for bounce light and reflections: rooms are lit, reflections are blurry. |
@@ -28,129 +28,155 @@ change in the game, and keeps what holds.
 | **Input** | A controller, or keyboard and mouse: the mouse aims the camera directly (no stick in between), a PC key layout, and the game's prompts show the keys you press. |
 | **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention) and an SSD. **A card with 8 GB works** on the Series S profile (measured by the owners of an RTX 4060 Ti and a Radeon RX 6600). **32 GB of RAM runs the heaviest settings at full speed** (on a stand-in). **16 GB is not enough yet**: a real 16 GB PC ends after a few minutes of chapter 1 whatever its page file, at Windows' limit on the memory a card shares with the PC. [What it needs](#what-it-needs) has the numbers. |
 | **Memory** | Once a scene has loaded the game holds **6 to 16 GB** in memory where it held 40 (about 11 GB of it is the title's own, as on the console): what it does not touch is handed back to Windows, by its size and at once when the PC runs short. On by default on every PC; `--keep-memory` turns it off. All of it goes back the moment the game closes. [docs/memory.md](docs/memory.md). |
-| **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, title cards under frame generation, dark screens, late frames when the camera swings, a PC with 16 GB. |
+| **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, some of the title's pipelines never made, title cards under frame generation, dark screens, late frames when the camera swings, a PC with 16 GB. |
 
 ## Quick start
 
-You need: Windows 10 or 11, a Direct3D 12 card with mesh shaders and shader
-model 6.6 (measured on NVIDIA RTX; AMD runs, with less attention), 32 GB of
-RAM or more, an SSD, [Rust](https://rustup.rs) and the Visual Studio Build
-Tools with "Desktop development with C++".
+Build the program, fetch the upscalers' files, make the shaders ahead, then
+start the game from a shell (or from a file you double-click) with the line
+for your PC.
+
+### 1. What you need
+
+- Windows 10 or 11, and an SSD with room: the display driver's shader
+  cache for the title grows with every update (65 GB here after many), and
+  the page file may need 20 GB more to grow into.
+- A Direct3D 12 card with mesh shaders and shader model 6.6. NVIDIA RTX is
+  what is measured here; AMD Radeon runs, with less attention.
+- 32 GB of RAM or more (16 GB is [not enough yet](#what-it-needs)), and a
+  page file Windows manages ("System managed size").
+- [Rust](https://rustup.rs) and the Visual Studio Build Tools with "Desktop
+  development with C++" (to build it).
+- **Your own dump** of the title's Xbox Series build v1.0.2.1: the folder
+  with `game_scarlett_master.exe` in it. Nothing is written into that folder
+  (only a `Saves` folder beside it, when you use F1's EXPORT SAVE).
+
+### 2. Build it
+
+In PowerShell:
 
 ```powershell
 git clone https://github.com/KyleS98/VIctory-Neo
 cd VIctory-Neo
 cargo build --release --locked -p victory
-target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s
 ```
 
-Put the path of **your** `game_scarlett_master.exe` in the last line. That is
-all: the settings these numbers were measured with are built in.
+The program is `target\release\victory.exe`. To update later: `git pull`,
+then the same `cargo build` line.
 
-**Make the shaders ahead, once** (15 to 20 minutes on 32 threads; the first
-play then does not stutter through them). Add `--preload` to the line you
-will play with:
+### 3. Fetch the upscalers' files, once
 
 ```powershell
-target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --preload
+target\release\victory.exe get-dlss     # NVIDIA's DLSS and frame generation files (RTX cards), from NVIDIA's GitHub
+target\release\victory.exe get-fsr      # AMD's FSR files (every card: FSR 3 frame generation, AMD's upscaler), from AMD's GitHub
 ```
 
-**The numbers at the top** are the Series X profile at 2560x1440 from a 1280x720
-scene, with frame generation:
+`play` asks for them by itself the first time they are needed; these lines
+just get it done up front. On Windows 10, `play` also fetches Microsoft's
+newer Direct3D 12 runtime by itself (`get-d3d12`).
+
+### 4. Make the shaders ahead, once
 
 ```powershell
-target\release\victory.exe get-dlss
-target\release\victory.exe get-fsr
-target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --res 1440 --dlss performance --framegen 2 --fg-type fsr
+target\release\victory.exe preload "D:\MyDump"
 ```
 
-**Frame generation on every RTX card, 20 and 30 included** (AMD FSR 3 makes
-the frames in between, DLSS does the upscaling; 72 shown here on the
-Series S profile). No mod is needed for it:
+Give the folder of **your** dump. It takes 15 to 30 minutes on a fast
+processor (27 minutes here on 1 December for 88,610 pipelines), longer on a
+slower one. Stopped, it goes on where it was the next time. Without it the
+game still runs, but the first launches stutter while the driver compiles
+each pipeline the first time it is drawn. **Run it again after an update
+that changes the shaders** (the notes of such an update say so, as the one
+of 1 December did), and after a new graphics driver. `play ... --preload`
+does the same before starting the game.
+
+### 5. Start the game from a shell
+
+The line is `victory.exe play`, the path of your `game_scarlett_master.exe`,
+then the options for your PC (the table below). From the `VIctory-Neo`
+folder in **PowerShell**:
 
 ```powershell
-target\release\victory.exe get-dlss     # once: NVIDIA's DLSS files, from NVIDIA's GitHub
-target\release\victory.exe get-fsr      # once: AMD's FSR 3 files, from AMD's GitHub
-target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --dlss quality --framegen 2 --fg-type fsr
+target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --dlss quality
 ```
 
-**Frame generation without DLSS: Radeon, Arc, GTX** (30 November). FSR 3
-frame generation needs an upscaler that hands it the scene's depth and
-motion. On a card without DLSS, AMD's own upscaler (FSR, from the same
-FidelityFX files) takes DLSS's place by itself, at the `quality` size, once
-AMD's files are on the PC (the first start asks whether to fetch them). Add
-`--framegen 2` for frame generation:
+If the path of `victory.exe` itself is in quotes (it has spaces), PowerShell
+needs `&` in front:
 
 ```powershell
-target\release\victory.exe get-fsr      # once: AMD's files, from AMD's GitHub (about 85 MB)
-target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --framegen 2
+& "C:\My Tools\VIctory-Neo\target\release\victory.exe" play "D:\MyDump\game_scarlett_master.exe" --series-s --dlss quality
 ```
 
-`--fsr` with a mode (`native`, `quality`, `balanced`, `performance` or
-`ultraperformance`: the scene's size, as for DLSS, in the table under
-[launch options](#launch-options)) picks another size, or puts AMD's upscaler
-in DLSS's place on an RTX card too; `--fsr off` leaves the game's own
-upscaling, as before.
+In **Command Prompt** (`cmd`) the same line works without the `&`.
 
-**On a Radeon RX 6600** its owner ran `--fsr quality --framegen 2` for
-several hours in chapter 1 with no crash
-([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)): "much
-smoother in cutscenes and driving". One fault is known: in letterboxed
-cutscenes the black bars' edges smear into the picture while the camera
-moves (the frames in between are made across the bars).
+**A file to double-click.** Put your line in a text file named, say,
+`play.cmd`, with full paths:
 
-Measured here on the RTX 3090 Ti with DLSS left out, as a stand-in for a card
-that has none, two runs each: 36.5 and 37.3 rendered, 73 to 75 shown, on the
-Series S profile (37.0 and 74 with DLSS), and 34.3 and 34.5, 69 shown, at
-2560x1440 from a 1280x720 scene (`--res 1440 --fsr performance`; 33.1 and
-33.2 with DLSS). The screenshots in the cell differ from the DLSS run's by
-no more than two DLSS runs differ from each other.
-It has not run on an Arc or a GTX yet: a report from one is welcome. With
-`--fsr off` and without DLSS, `--framegen` is taken and does nothing, as
-before.
-
-On an RTX 40 or 50, `--framegen 2` (or more, on an RTX 50) uses NVIDIA's own
-DLSS frame generation instead; that was not measured here. NVIDIA's library
-turns it down on older cards: on the RTX 3090 Ti here it logs "Disabling
-DLSS-G since it is not supported on current hardware", and the layer uses
-FSR 3 (`--fg-type fsr` asks for FSR 3 on any card).
-
-**Up to 132 on screen on an RTX 20 or 30, with a mod.**
-[MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) is someone else's
-mod (MIT licence, not signed): it lets DLSS frame generation, and more than
-one generated frame per real one, run on RTX 20 and 30 cards. The launcher
-fetches the release it was written for and checks it against its published
-SHA-256 (`get-mfg`); it is loaded into `victory.exe` only when you turn it on:
-
-```powershell
-target\release\victory.exe get-dlss
-target\release\victory.exe get-mfg
-target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --dlss quality --framegen 4 --fg-type dlss --set VICTORY_MFG_UNLOCKER=1
+```bat
+@echo off
+"C:\Games\VIctory-Neo\target\release\victory.exe" play "D:\MyDump\game_scarlett_master.exe" --res 1440 --dlss performance --framegen 2 --fg-type fsr --smooth --native-mouse --keys pc %*
 ```
 
-`--framegen` takes 2 to 6; F1, MFG UNLOCKER switches it on and off later.
-Backspace opens the mod's own menu, which also opens by itself on its first
-start. **The trade-off:** DLSS frame generation costs this card more than
-FSR 3 does (22 to 24 real frames a second instead of 27), and frame
-generation never makes the game answer faster: at 4x you see 92 frames a
-second, but the game still reacts at about 22. For the quickest response
-use FSR 3 at 2x, or no frame generation (39). Keep the shown rate under your
-monitor's refresh rate.
+`%*` passes on anything you add after the file's name when you start it from
+a shell (`play.cmd --fps 30`). A start with no command at all, `victory.exe`
+on its own beside `game_scarlett_master.exe` (a double click on it), is
+`play` with nothing added.
+
+### 6. Pick the line for your PC
+
+Each line is complete: put your own path where it says `<exe>`. Add
+`--native-mouse --keys pc` to any of them to play with keyboard and mouse
+([below](#keyboard-and-mouse)). "Rendered" is what the game draws; frame
+generation shows twice that.
+
+| Your PC | The line | What it gives, and where that was measured |
+|---|---|---|
+| **RTX 30, 40 or 50 with 12 GB or more, 8 or more cores, 32 GB of RAM** (the test PC: RTX 3090 Ti, Ryzen 9 9950X3D) | `victory.exe play <exe> --res 1440 --dlss performance --framegen 2 --fg-type fsr --smooth` | 2560x1440 from a 1280x720 scene, FSR 3 frame generation: **33 to 34 rendered, 66 to 68 shown** in the prologue's cell; about 28 in the walk with camera turns. On a 16-core Ryzen 9 add `--set VICTORY_THIN_THREADS=6`: fewer late frames in the turns here, the same speed |
+| **RTX 40 or 50, NVIDIA's own frame generation** | `victory.exe play <exe> --res 1440 --dlss performance --framegen 2` | `--framegen 2` picks DLSS frame generation by itself on these cards (`--framegen 4` on an RTX 50). Not measured here; owners of an RTX 5070 Ti report 19 to 21 rendered in the open world ([issue 39](https://github.com/KyleS98/VIctory-Neo/issues/39), [issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43)) |
+| **A 1920x1080 monitor, any RTX** | `victory.exe play <exe> --series-s --dlss quality --framegen 2 --fg-type fsr --smooth` | the Series S profile: 1920x1080 from a 1280x720 scene: **36 rendered, 72 shown** in the cell here; 38 to 39 without DLSS and frame generation (`--series-s --dlss off`) |
+| **A card with 8 GB** (RTX 3060 Ti, 4060, 4060 Ti, 5060; RX 6600, 7600) | `victory.exe play <exe> --series-s --dlss quality --smooth` (RTX) or `victory.exe play <exe> --series-s --smooth` (Radeon) | Settings for a small card are applied by themselves under 9 GB (textures held to 1024 texels a side, fewer kept back). 11 to 18 rendered in chapter 1 on an RTX 4060 Ti and an RX 6600, by their owners. Frame generation takes 1 to 2 GB of such a card: add `--framegen 2` only if textures keep up (white faces or black ground mean they do not) |
+| **Radeon, Arc or GTX** (no DLSS) | `victory.exe play <exe> --series-s --framegen 2` | AMD's own upscaler takes DLSS's place by itself, with FSR 3 frame generation: hours of play on a Radeon RX 6600 by its owner; 36.5 to 37.3 rendered here with DLSS left out. Radeon RX 9000: `--fg-type fsr4` for FSR 4, which has not run here |
+| **A processor with six cores** (Ryzen 5, Core i5) | add `--smooth` to the line for your card | Three threads translate the game's draw calls by themselves on six cores (a quarter of the logical processors). `--set VICTORY_THIN_THREADS=2` is steadier still and a little slower (measured on a stand-in). A real Ryzen 5 7500F went from 16.6 to 19.0 rendered in a heavy part of the city with a set of thread switches and a full preload ([issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43), not measured here) |
+| **RTX 20 or 30, more frames with a mod** | `victory.exe play <exe> --series-s --dlss quality --framegen 4 --fg-type dlss --set VICTORY_MFG_UNLOCKER=1` | someone else's mod for DLSS frame generation on these cards (`get-mfg` first; [details below](#upscaling-and-frame-generation-in-detail)): 22.5 rendered, 92 shown here; FSR 3 at 2x answers faster |
+| **A laptop** | the line for its card | The game plays on the laptop's own graphics card, not on the processor's graphics, by itself. Plug it in |
+| **16 GB of RAM** | `victory.exe play <exe> --series-s --dlss quality` | Not enough yet: a real 16 GB PC ended after a few minutes of chapter 1 whatever its page file ([what it needs](#what-it-needs)). A page file Windows manages, and nothing else open, is the best chance |
+
+**The F1 menu wins over the line.** What you choose in F1 (console profile,
+picture size, DLSS mode, frame generation and its type, frame rate cap) is
+saved in `%LOCALAPPDATA%\victory\victory-settings.txt` and used on every later
+start, whatever the line says. If an option seems to do nothing, look in F1,
+or delete that file to start from the line again. `--fsr` and `--set` are
+not in the menu and always count.
+
+### While you play
+
+- **F1** is the settings menu, **F3** the stats panel (frame rate, frame
+  times, memory). With `--native-mouse`, **F5** lets go of the mouse and
+  takes it again, and `[` and `]` change its sensitivity.
+- Logs are in `%LOCALAPPDATA%\victory\logs`, one per start; the window shows
+  its name on the line starting `Log:`. Caches, saves and settings are under
+  `%LOCALAPPDATA%\victory` too. (F1's EXPORT SAVE and IMPORT SAVE keep their
+  zips in a `Saves` folder beside the game: the one thing written there, and
+  only when you ask.)
+- **Saves from the PS5 version can be brought over**, each into a free
+  slot: `victory.exe import-ps5-save <zip>` with the game closed
+  ([docs/ps5-save-import.md](docs/ps5-save-import.md)). The decrypted zip
+  that Garlic's tools give is taken as it comes, and those work with an
+  unmodified PS5.
+
+### What to expect at the first starts
 
 - **Without the preload the first launches are slow, and that is expected.**
   The first start translates the title's shaders (minutes) and the driver
   compiles each pipeline the first time it is drawn. Each launch writes down
   what it needed, so it gets smoother over the first two or three.
-- **A launch may stand still for a long while as it loads, and no longer
-  ends for it.** The title ends itself when no frame has begun for half a
-  minute (a write to address 0 at `+0x23cf683` in the log: most "Failed"
-  reports are this). From 1 December its watchdog is told to stand down, so
-  such a stall is waited out and the game goes on
-  (`--set VICTORY_TITLE_WATCHDOG=1` leaves the title's own behaviour).
-  Tried here with a stall of 40 seconds made on purpose: the build before
-  ended at `+0x23cf683`, this one played on. A stall is still a stall: the
-  log says what stood still (every thread's stack after ten seconds without
-  a frame).
+- **The game no longer ends itself after a long stall.** The title closes
+  when no frame has begun for half a minute (a write to address 0 at
+  `+0x23cf683` in the log: most "Failed" reports were this). From 1 December
+  its watchdog is told to stand down, so a stall is waited out
+  (`--set VICTORY_TITLE_WATCHDOG=1` leaves the title's own behaviour). A
+  stall is still a stall: after ten seconds without a frame the log says
+  where every thread was.
 - **On NVIDIA cards the world's load no longer stops for half a minute**
   (from 1 December). The stop in the prison cell, 1 to 38 seconds in seven
   of seven runs here, was NVIDIA's driver reading the whole of a 16 GB file
@@ -162,47 +188,81 @@ monitor's refresh rate.
   it is the same speed with fewer long frames. `--set
   VICTORY_D3D12_BACKGROUND=1` turns it back on. Details:
   [docs/neo-changes.md](docs/neo-changes.md), item 42.
+- **A line starting `memory`** at the start means Windows has less memory
+  to commit (RAM plus page file) than the game takes. The start then asks
+  Windows for the room before the game runs: a page file Windows manages
+  grows and stays grown, and the line says so. If it cannot (a page file of
+  a fixed size, or turned off), the world's load will run into it and the
+  game will close: set the page file to "System managed size" on a drive
+  with 40 GB free ([what it needs](#what-it-needs), item 43 of
+  [docs/neo-changes.md](docs/neo-changes.md)).
 - **The first start asks once whether to download NVIDIA's DLSS files**
-  (RTX cards). Either way works: in the cell DLSS Quality measured 31.4 and
-  Performance 31.7 against 30.9 without it (on the build of 27 November).
-  The card's time there goes to the number of commands, not to pixels.
-- **Known crash, with a way round it:** with AMD's FSR 3 files fetched and
-  `--dlss off`, the start prepares FSR 3 and the program ends during the boot
-  screens ([report](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/459)). Add `--no-framegen-ready`.
-- **F3** shows the stats panel, **F1** the settings menu (console profile,
-  picture size, frame rate cap, the light estimate and the main switches).
-- Nothing is written into your game folder: caches, saves, settings and logs
-  are under `%LOCALAPPDATA%\victory`. (The one exception is yours to ask
-  for: F1's EXPORT SAVE and IMPORT SAVE keep their zips in a `Saves` folder
-  beside the game.)
-- **Saves from the PS5 version can be brought over**, each into a free
-  slot: [docs/ps5-save-import.md](docs/ps5-save-import.md). The decrypted
-  zip that Garlic's tools give is taken as it comes, and those work with
-  an unmodified PS5.
+  (RTX cards), if `get-dlss` was not run. Either way works.
 
-Other ways to run it (every option and its values: [launch options](#launch-options)):
+### Upscaling and frame generation, in detail
 
-| | |
-|---|---|
-| `victory.exe play <exe>` | Series X profile at 2560x1440: sharper, slower (23 here on the build of 27 November) |
-| `victory.exe play <exe> --res 1440 --dlss performance --framegen 2 --fg-type fsr` | Series X at 2560x1440 from a 1280x720 scene, with frame generation (33 to 34 rendered, 66 to 68 shown here) |
-| `victory.exe play <exe> --series-s --fsr quality --framegen 2` | experimental, for cards without DLSS: AMD's own upscaler with FSR 3 frame generation (36.5 to 37.3 rendered, 73 to 75 shown here with DLSS left out) |
-| `victory.exe play <exe> --series-s --s-1440 --dlss performance` | experimental: the Series S profile with a 2560x1440 picture (38 here, 34 and 68 with frame generation). Only with DLSS Performance: another scene size stops the title at its start |
-| `victory.exe play <exe> --res 1080to1440` | Series X, scene at 1920x1080 (26 here) |
-| `victory.exe play <exe> --series-s --fps 30` | the title's own frame rate |
-| `victory.exe play <exe> --res 1440 --dlss performance --smooth` | even frames: the rate follows what the scene holds |
-| `victory.exe play <exe> --series-s --keep-memory` | the game's untouched memory is left with it (handing it back to Windows is the default) |
-| `victory.exe play <exe> --series-s --set VICTORY_MOUSE_CAPTURE=1 --set VICTORY_PAD_KEYS=pc` | keyboard and mouse (below) |
-| `victory.exe play <exe> --series-s --set VICTORY_X=1` | add or override a switch |
-| `scripts\play-foxhound.ps1 -Exe <exe> -SeriesS` | the same from PowerShell, with a log file |
+**Frame generation on every RTX card, 20 and 30 included**: AMD FSR 3 makes
+the frames in between, DLSS does the upscaling (`--fg-type fsr`). No mod is
+needed for it. On an RTX 40 or 50, `--framegen 2` (or more, on an RTX 50)
+uses NVIDIA's own DLSS frame generation instead; that was not measured here.
+NVIDIA's library turns it down on older cards: on the RTX 3090 Ti here it
+logs "Disabling DLSS-G since it is not supported on current hardware", and
+the layer uses FSR 3.
 
-**DLSS** (every RTX card), **AMD FSR 3 frame generation** (every RTX card
-with DLSS; without DLSS on AMD's own upscaler, `--fsr`) and **DLSS frame generation** (RTX 40 and
-50 by NVIDIA's rule; RTX 20 and 30 with the mod above) come with the tree
-this is built on. Their files are
+**Frame generation without DLSS: Radeon, Arc, GTX.** FSR 3 frame generation
+needs an upscaler that hands it the scene's depth and motion. On a card
+without DLSS, AMD's own upscaler (FSR, from the same FidelityFX files) takes
+DLSS's place by itself, at the `quality` size, once AMD's files are on the
+PC. `--fsr` with a mode (`native`, `quality`, `balanced`, `performance` or
+`ultraperformance`: the scene's size, as for DLSS, in the table under
+[launch options](#launch-options)) picks another size, or puts AMD's
+upscaler in DLSS's place on an RTX card too; `--fsr off` leaves the game's
+own upscaling. On a Radeon RX 6600 its owner ran `--fsr quality --framegen
+2` for several hours in chapter 1 with no crash
+([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)): "much
+smoother in cutscenes and driving". One fault is known: in letterboxed
+cutscenes the black bars' edges smear into the picture while the camera
+moves. Measured here on the RTX 3090 Ti with DLSS left out, as a stand-in
+for a card that has none, two runs each: 36.5 and 37.3 rendered, 73 to 75
+shown, on the Series S profile (37.0 and 74 with DLSS), and 34.3 and 34.5,
+69 shown, at 2560x1440 from a 1280x720 scene (`--res 1440 --fsr
+performance`; 33.1 and 33.2 with DLSS). It has not run on an Arc or a GTX
+yet: a report from one is welcome. With `--fsr off` and without DLSS,
+`--framegen` is taken and does nothing.
+
+**Up to 132 shown on an RTX 20 or 30, with a mod.**
+[MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) is someone else's
+mod (MIT licence, not signed): it lets DLSS frame generation, and more than
+one generated frame per real one, run on RTX 20 and 30 cards. `get-mfg`
+fetches the release it was written for and checks it against its published
+SHA-256; it is loaded into `victory.exe` only when you turn it on
+(`--set VICTORY_MFG_UNLOCKER=1`, or F1, MFG UNLOCKER). `--framegen` takes 2
+to 6. Backspace opens the mod's own menu, which also opens by itself on its
+first start. **The trade-off:** DLSS frame generation costs this card more
+than FSR 3 does (22 to 24 real frames a second instead of 27), and frame
+generation never makes the game answer faster: at 4x you see 92 frames a
+second, but the game still reacts at about 22. For the quickest response use
+FSR 3 at 2x, or no frame generation. Keep the shown rate under your
+monitor's refresh rate.
+
+**DLSS** (every RTX card), **AMD FSR 3 frame generation** (every card) and
+**DLSS frame generation** (RTX 40 and 50 by NVIDIA's rule; RTX 20 and 30
+with the mod above) come with the tree this is built on. Their files are
 NVIDIA's and AMD's, under their licences, fetched from their own GitHub by
-`victory.exe get-dlss` and `get-fsr` and never part of this repository;
+`get-dlss` and `get-fsr` and never part of this repository;
 [docs/dlss.md](docs/dlss.md) has the details.
+
+**Other lines** (every option and its values: [launch options](#launch-options)):
+
+| Line | What it does |
+|---|---|
+| `victory.exe play <exe>` | Series X profile, 2560x1440, DLSS Quality on an RTX card (the scene 1706x960), no frame generation |
+| `victory.exe play <exe> --series-s --s-1440 --dlss performance` | experimental: the Series S profile with a 2560x1440 picture (38 here, 34 and 68 with frame generation). Only with DLSS Performance: another scene size stops the title at its start |
+| `victory.exe play <exe> --res 1080to1440 --dlss off` | Series X, a 1920x1080 scene that the game upscales itself to 2560x1440 (26 here on the build of 27 November) |
+| `victory.exe play <exe> --res 4k --dlss performance` | Series X at the console's own 3840x2160, from a 1920x1080 scene. Not measured here |
+| `victory.exe play <exe> --series-s --fps 30` | the title's own frame rate |
+| `victory.exe play <exe> --series-s --keep-memory` | the game's untouched memory is left with it (handing it back to Windows is the default) |
+| `victory.exe play <exe> --series-s --set VICTORY_X=1` | add or override one of the layer's switches |
 
 ### Launch options
 
@@ -228,7 +288,10 @@ the option is left out.
 | `--card-mb` | a number of MB; `0`: not looked for | The graphics card's own memory, for the settings a small card starts with (under 9,000: an 8 GB card). Found out by itself unless given. |
 | `--texture-max` | a number of texels: `1024`, `2048`; **`0`** is no cap | No texture is kept larger than this many texels a side on the card, so more of them fit: softer up close. A card under 9 GB starts with `1024` by itself (`--set VICTORY_TEXTURE_MAX=0`: no cap there either). |
 | `--preload` | none | Makes every shader before the game starts (15 to 20 minutes, once). |
-| `--set` | `NAME=VALUE`, as often as needed | Adds or overrides one of the layer's switches: `--set VICTORY_X=1`. It is the only way in: `play` clears every `VICTORY_...` variable of the window it is started from, so that a start is the same on every PC. |
+| `--set` | `NAME=VALUE`, as often as needed | Adds or overrides one of the layer's switches: `--set VICTORY_X=1`. It is the only way in: `play` clears every `VICTORY_...` variable of the window it is started from, so that a start is the same on every PC. A name the layer does not read is ignored without a word. |
+
+`--no-framegen-ready` and `--low-memory` are still taken: they are what a
+start does without them now.
 
 **The modes of `--dlss` and `--fsr`.** The mode is the scene's share of the
 picture's width and height. A smaller scene is faster and softer.
@@ -279,14 +342,13 @@ they are needed):
 | `victory.exe get-mfg` | MFG Unlocker, someone else's mod (about 5 MB): DLSS frame generation on RTX 20 and 30 |
 | `victory.exe get-d3d12` | Microsoft's newer Direct3D 12 runtime (about 22 MB), for Windows 10; `play` does it by itself where needed |
 | `victory.exe preload <game folder>` | every shader made ahead, as `play --preload` does |
+| `victory.exe import-ps5-save <zip or file>` | saves of the PS5 version, each into a free slot, with the game closed ([docs/ps5-save-import.md](docs/ps5-save-import.md)) |
+| `victory.exe help <command>` | every option of a command, as this program has it |
 
-**The F1 menu wins over these options.** What you choose in F1 (console
-profile, picture size, DLSS mode, frame generation and its type, frame rate
-cap) is saved in `%LOCALAPPDATA%\victory\victory-settings.txt` and is used on
-every later start, whatever the command line says. If an option seems to do
-nothing, look in F1 first, or delete that file to start from the options
-again. `--fsr` and `--set` are not in the menu and always count. (With
-AMD's upscaler on, the menu's DLSS row reads "DLSS (AMD FSR IS ON)".)
+**The F1 menu wins over these options** (step 6 of the
+[quick start](#6-pick-the-line-for-your-pc)): what F1 saved in
+`%LOCALAPPDATA%\victory\victory-settings.txt` is used on every later start.
+With AMD's upscaler on, the menu's DLSS row reads "DLSS (AMD FSR IS ON)".
 
 **Slow pipelines: a report, and a few prepared at the start** (advanced;
 by aboudoux, pull request 41). `--set VICTORY_PIPELINE_WAIT_REPORT=1` logs
@@ -369,12 +431,19 @@ Measured on one PC: **GeForce RTX 3090 Ti 24 GB** (driver 616.92), Ryzen 9
 shows it), medians over the 5-second readings of a run, hands off. Two runs
 of one build differ by up to half a frame a second.
 
-On the build of 29 November (this one):
+On the builds of 1 December (`main` 9230ed46 and 58882c50, after a full
+preload):
 
 | Scene | Profile | Frames a second |
 |---|---|---|
-| Prologue, the cell (4,700 to 4,900 draws a frame) | Series X at 2560x1440, DLSS Performance (the scene 1280x720), AMD FSR 3 frame generation | **33 to 34 rendered, 66 to 68 shown** (runs of 33.2, 33.5, 33.5 and 33.8; frames of 29 ms at the median, 37 at the 95th percentile, 41 at the 99th) |
-| The first house's bathroom, by view | the same | 26 to 31 in play, 37 in its close shots |
+| Prologue, the cell (4,700 to 4,900 draws a frame) | Series X at 2560x1440, DLSS Performance (the scene 1280x720), AMD FSR 3 frame generation | **33 to 34 rendered, 66 to 68 shown** (sixteen runs of 33.3 to 33.8, median 33.5; frames of 29.4 ms at the median, 36 at the 95th percentile, 43 at the 99th). The longest frame of the load, from the cell's first picture on, under 0.3 s in eight runs of eight |
+| Prologue, the cell, walking with camera turns | the same, with `--smooth` | 27.7 and 28.4, with 21 and 26 frames late in the minute of turns |
+
+On the build of 29 November:
+
+| Scene | Profile | Frames a second |
+|---|---|---|
+| The first house's bathroom, by view | Series X at 2560x1440, DLSS Performance, AMD FSR 3 frame generation | 26 to 31 in play, 37 in its close shots |
 | The deck behind the house | the same | 25 to 28 |
 | Prologue, the cell (4,400 draws a frame) | Series S at 1920x1080, no DLSS | **38 to 39** (37.9 and 38.9; frames of 26 ms at the median, 31 at the 95th percentile, 33 to 35 at the 99th) |
 | Prologue, the cell | Series S at 1920x1080, DLSS Quality and AMD FSR 3 frame generation | **36 rendered, 72 shown** (one run; frames of 27 ms at the median, 37 at the 95th percentile). In this run the pictures on the cell's wall came and went: see below |
@@ -388,9 +457,8 @@ Measured on earlier builds, not again since:
 | Prologue, the cell | Series X, scene 1920x1080, 2560x1440 out (27 November) | 26 |
 | Prologue, the cell | Series X, native 2560x1440 (27 November) | 23 |
 
-No crash and no lost graphics device in the runs these numbers come from,
-apart from launches that ended while loading (see [Quick start](#quick-start));
-well over a hundred runs in three days, 3 to 6 minutes each, hands off.
+No crash and no lost graphics device in the runs these numbers come from;
+well over two hundred runs in five days, 3 to 6 minutes each, hands off.
 Keyboard and mouse were checked by a script in one scene. Long sessions and
 play by hand are **not measured here yet**.
 
@@ -399,15 +467,15 @@ cell at 17 to 19 frames a second.
 
 ## What it needs
 
-Measured on 30 November; how, and what a "stand-in" is, is in
+Measured on 30 November and 1 December; how, and what a "stand-in" is, is in
 [docs/memory.md](docs/memory.md).
 
 | | What works | Measured on |
 |---|---|---|
 | **Graphics card with 8 GB** | Series S profile. The card stays under its budget (5.1 of 8 GB) at 11 to 18 frames a second in chapter 1 | an RTX 4060 Ti and a Radeon RX 6600, by their owners; a stand-in here |
-| **A processor with six cores** | The walk with camera turns at 2560x1440 with frame generation: 27 to 28 frames a second where sixteen cores make 32 to 33, and four times the frames over 50 ms (about 200 in a minute of turns against 55). Steadier with `--smooth` | stand-in (this PC's processor held to six cores) |
+| **A processor with six cores** | The walk with camera turns at 2560x1440 with frame generation: 27 to 28 frames a second where sixteen cores make 32 to 33, and four times the frames over 50 ms (about 200 in a minute of turns against 55). Steadier with `--smooth`. A real Ryzen 5 7500F with an RTX 5070 Ti (Series S, DLSS Quality): 16.6 in a heavy part of the city with the defaults, 19.0 with a set of thread switches and a full preload | stand-in (this PC's processor held to six cores); the 7500F by its owner ([issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43)) |
 | **32 GB of RAM** | The heaviest settings (Series X at 2560x1440, DLSS Performance, frame generation) at 32 to 33 frames a second, as with 64 GB | stand-in |
-| **A page file large enough** | RAM and page file together have to cover what the game commits: about 25 GB on the Series S profile, 33 to 40 GB on Series X, beside everything else that is open. A PC of 32 GB with a page file of under 10 GB stood still as the world loaded and closed, three runs of three, with 8 to 9.5 GB of RAM free and 0.3 to 1 GB of commit left. "System managed size" on a drive with room, or 32 GB and more. From 1 December the start says so when it is short (a line starting `memory`), and asks Windows for the room first: a page file Windows manages grows then and stays grown, so the world's load finds it (`--set VICTORY_PAGEFILE_GROW=0`: not asked). A refusal while it grows is asked again for up to 20 s, and said, where it ended the game at once ([issue 42](https://github.com/KyleS98/VIctory-Neo/issues/42), item 43 of [docs/neo-changes.md](docs/neo-changes.md)) | a 32 GB PC with an RTX 3080, by its owner ([issue 38](https://github.com/KyleS98/VIctory-Neo/issues/38)) |
+| **A page file large enough** | RAM and page file together have to cover what the game commits: about 25 GB on the Series S profile, 33 to 40 GB on Series X, beside everything else that is open. A PC of 32 GB with a page file of under 10 GB stood still as the world loaded and closed, three runs of three, with 8 to 9.5 GB of RAM free and 0.3 to 1 GB of commit left. "System managed size" on a drive with room, or 32 GB and more. From 1 December the start says so when it is short (a line starting `memory`), and asks Windows for the room first: a page file Windows manages grows then and stays grown, so the world's load finds it (`--set VICTORY_PAGEFILE_GROW=0`: not asked). A refused commit of the title's memory is asked again for up to 20 s, and said in the log, where it ended the game at once ([issue 42](https://github.com/KyleS98/VIctory-Neo/issues/42), item 43 of [docs/neo-changes.md](docs/neo-changes.md)) | a 32 GB PC with an RTX 3080, by its owner ([issue 38](https://github.com/KyleS98/VIctory-Neo/issues/38)) |
 | **16 GB of RAM** | Not yet. A real 16 GB PC with an RTX 4060 Ti ran out of commit after 1 to 3 minutes of chapter 1 with a 24 GB page file; with a fixed 32 GB one commit held, and the runs ended after 2.5 to 3 minutes all the same, at the budget Windows gives the memory a card shares with the PC (half of it: 7.1 GB), which the layer's copies pass. The stand-in here (this PC with most of its memory locked away) ran the opening and the cell at 37 to 38 frames a second and could not show that limit, which follows the memory installed | the owner of the 16 GB PC ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)); stand-in |
 | **Memory in use** | 6 to 16 GB once a scene has loaded (up to 40 GB while the world loads and the driver makes its pipelines, and with `--keep-memory`). The title's own part is about 11 GB, as on the console | this PC |
 
@@ -452,6 +520,15 @@ windows smaller is the open work there; two quick ways were measured on
   room is then lit as it should be, at 28 to 31 frames a second where the
   estimate runs 42, and 13 to 24 where it runs 34 (Series S, DLSS Quality,
   on the build of 28 November).
+- **Some of the title's pipelines are never made.** The title loads 29 of
+  its pipelines (16 for drawing, 13 for compute) through two device methods
+  of the console's that the layer does not implement yet
+  (`DeserializeGraphicsPipelineStateX` and `DeserializeComputePipelineStateX`),
+  and goes without them; and about 300 to 500 draws a frame are left out
+  for want of a host pipeline, after a full preload too. Owners see geometry
+  and effects missing in the prison and the town
+  ([issue 44](https://github.com/KyleS98/VIctory-Neo/issues/44)). Which of
+  the picture each accounts for is not established yet.
 - **A room is dark while no window is in the picture.** The estimate works
   from what the picture shows: with the window behind the camera the room
   gets little light, and it brightens when the camera turns.
@@ -492,14 +569,15 @@ windows smaller is the open work there; two quick ways were measured on
   open world on that RX 6600. Textures still wait on such a card (the ground
   in a village stayed black there), and frame generation takes 1 to 2 GB of
   it: with it on, drop any `VICTORY_TEXTURE_ROOM_PERCENT` of your own, so
-  that the fifth of the card it needs stays free. Two lines of the title's own
-  `settings.xml` helped further on that RX 6600 (the launcher does not
-  touch that file; they are yours to set): `texLodScale_Global`,
-  `_Buildings`, `_Objects` and `_HD` from 1.5 to 2.0 (about half the memory
-  for each texture, far fewer white faces and grey trees) and
-  `maxTexUpgradesPerFrame` from 5 to 10 (textures arrive sooner). Cards with 16 GB kept room in the
-  reports that came after the fix of 29 November (below); 10 and 12 GB are
-  not measured here.
+  that the fifth of the card it needs stays free. Raising the texture lines
+  of the title's own `settings.xml` (`texLodScale_*`, `maxTexUpgradesPerFrame`)
+  seemed to help on that RX 6600 at first, but a later test by the same
+  owner found the title writes its own values back into that file when it
+  closes, and the textures' memory did not move: not established, and not
+  advised. On a 16 GB card with frame generation an owner cleared grey faces
+  with `--set VICTORY_TEXTURE_ROOM_PERCENT=90`
+  ([issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43)); 10 and
+  12 GB are not measured here.
 - **A dark patch on a wall, in some runs: a cause found, and not yet
   counted out here.** In some runs (7 of some 55 on 28 November, 1 of 30 on
   1 December) the wall to the left of the character in the cell shows a
@@ -554,8 +632,10 @@ windows smaller is the open work there; two quick ways were measured on
   and 27.4 against 28.4 and 26.6). It is a quarter of the logical
   processors now, two to eight. `--set VICTORY_THIN_THREADS=2` is steadier
   still and slower (24.5 frames a second, 114 frames over 50 ms): worth a
-  try on six cores with `--smooth`. Not measured on a real six-core
-  processor: a report from one is welcome.
+  try on six cores with `--smooth`. One real six-core report so far (a
+  Ryzen 5 7500F, [issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43))
+  found its own set of thread switches faster in the city; not measured
+  here yet.
 - **Frame generation adds latency** (about one rendered frame), as it does
   in any game, and its in-between frames can smear fast motion.
 - **Memory.** On this PC the game took 36 to 42 GB of RAM (40 at
@@ -570,8 +650,11 @@ windows smaller is the open work there; two quick ways were measured on
   still for 17 seconds. Closing what you can still helps. The title itself
   is about 11 GB of it, as on the console; what a PC adds, what is wasted,
   and what was tried on it is in item 23. (The driver's cache of this
-  title's compiled shaders also takes about 41 GB on disk, in NVIDIA's
-  `DXCache` folder.) foxhound measures 20 GB in use (28 GB committed) on a
+  title's compiled shaders also takes room on disk, in NVIDIA's `DXCache`
+  folder: 62 GB here on 1 December, after many updates; the driver keeps the
+  programs of every earlier build. With the game closed, deleting the
+  title's files there gives the room back; the next start then needs the
+  preload again.) foxhound measures 20 GB in use (28 GB committed) on a
   32 GB PC with a 12 GB card.
 
 ## What Neo adds
@@ -580,6 +663,18 @@ What Neo does on top of the tree it is built on, each change measured in the
 game. The full list, with the numbers of each, is in
 [docs/neo-changes.md](docs/neo-changes.md).
 
+- **The prison cell's load no longer freezes on NVIDIA cards** (1 December):
+  the 1 to 38 s stop was the driver checking a 16 GB file of its shader
+  cache under its lock; its background work, which opened that file, is off
+  on NVIDIA cards (item 42).
+- **A PC short of memory to commit gets the room asked for at the start**
+  (1 December, [issue 42](https://github.com/KyleS98/VIctory-Neo/issues/42)):
+  a page file Windows manages grows before the world loads, where the load
+  used to run into the limit and close (item 43).
+- **The game no longer closes after a long stall** (1 December, upstream's
+  finding): the title's own watchdog is told to stand down (item 32).
+- **DLSS's model by name or `auto`** (`VICTORY_DLSS_PRESET`), and a name this
+  build does not know no longer stops the start (item 34).
 - **Every compute program of the title runs on NVIDIA cards.** That tree's
   `main` refuses 38 of them on a 32-lane card since two stricter rules in
   its translator: the reflections' ray prepass, the temporal resolves, the
@@ -638,7 +733,9 @@ game. The full list, with the numbers of each, is in
 ## Built on
 
 Neo is the newest link of a chain, and nearly all of the code is other
-people's:
+people's. (Since 1 December 2026 the repositories of Marvisak, fxceless,
+trustno1-coder and ZigZagBoi1 (ScarlettPort), and the links into them in this
+README, are no longer reachable on GitHub. The credits stand.)
 
 - **[Marvisak/VIctory](https://github.com/Marvisak/VIctory)**: the loader, the
   runtime, the Direct3D 12 back end and the shader recompiler.
@@ -728,7 +825,8 @@ on the `integration/*` branches.
 ## Reporting a problem
 
 Open an issue with your card, driver, processor, RAM, the command you ran
-and what you saw, in words. The log of a run is under
+(the whole `victory.exe play ...` line, or your `.cmd` file's last line;
+from a launcher, the switches it set) and what you saw, in words. The log of a run is under
 `%LOCALAPPDATA%\victory\logs`; attach it, it holds no game data. **Never
 attach anything from the game**: no files, dumps, shader dumps or
 screenshots.
