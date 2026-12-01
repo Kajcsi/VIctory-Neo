@@ -139,6 +139,10 @@ is there to avoid.
 5. **Can take the driver's cache files out by themselves**
    (`VICTORY_CACHE_FILES=1`, off unless asked for): 13 GB of unchanged file
    pages, free at once. Off by default until more runs have been made with it.
+   From 1 December the log says when it is armed (the first pass comes after
+   90 s, and only after a minute without a pipeline made or loaded) and, once,
+   when a pass ran and found no such file, so that a log with no pass's line
+   can be read (futurepro62 could not tell the two apart, issue 39).
 
 Switches: `VICTORY_LOW_MEMORY=0` (points 1 to 3 off; `--keep-memory`),
 `VICTORY_TRIM=0` (no hand-back at all), `VICTORY_TRIM_MB=<n>` (the line of free

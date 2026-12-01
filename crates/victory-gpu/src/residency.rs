@@ -548,6 +548,15 @@ mod cache_files {
         let next = NEXT.load(Ordering::Relaxed);
         if next == 0 {
             NEXT.store(now + times().0, Ordering::Relaxed);
+            // Said once, so that a log without a pass's line can be read: the pass was on and
+            // never got its quiet minute, or it ran and found no file (said below), where
+            // before both were silence (futurepro62, issue 39).
+            tracing::info!(
+                target: "victory_gpu::memory",
+                "the display driver's shader cache files are taken out of the process's memory (VICTORY_CACHE_FILES=1): \
+                 the first pass after {} s, and only once no pipeline has been made or loaded for 60 s",
+                times().0 / 1000
+            );
             return;
         }
         // (Not while the driver is at these files: see `trim`.)
@@ -621,6 +630,17 @@ mod cache_files {
                     before >> 20,
                     after >> 20,
                     super::physical_free() >> 20
+                );
+            }
+        } else {
+            // A pass that found none says so, once: without it a log could not tell this from
+            // a pass that never ran.
+            static NONE: AtomicBool = AtomicBool::new(false);
+            if !NONE.swap(true, Ordering::Relaxed) {
+                tracing::info!(
+                    target: "victory_gpu::memory",
+                    "the display driver's shader cache files: a pass ran and found none mapped in the process ({} ms; VICTORY_CACHE_FILES=1)",
+                    began.elapsed().as_millis()
                 );
             }
         }
