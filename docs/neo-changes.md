@@ -830,3 +830,41 @@ whoever measures on a faster card.
 
 Found with the tree's own tools: its frame line and timing run, its sampling
 profiler, and A/B switches that flip while the game runs.
+
+31. **Two pull requests of 30 November: what fills the PC memory shared
+    with the card, in every log; the sound's decoder ahead of the helper
+    threads.**
+    **The census (Anxwiety, pull request 36).** Issue 26 (a PC of 16 GB with
+    a card of 8 GB that ends where the world loads) turned on one number
+    nobody could see: what of the PC memory shared with the card (DXGI's
+    non-local group, 7,111 MB of budget on that PC) the layer itself holds.
+    Anxwiety counted it: every upload, read-back and CPU-cached committed
+    resource and heap while it lives, by kind and by the source line that
+    asked for it (`#[track_caller]` on the buffer makers, Direct3D's
+    destruction notifier to take an object off again), a line every five
+    seconds on `victory_gpu::memory`, and two fields on the memory lines (the
+    process's private bytes, the shared group's use). On that PC it found
+    4,876 MB in 803 windows of title memory of 6 MiB each
+    (`shadow.rs`, `loose()`), which is what the issue's fix has to shrink.
+    `VICTORY_SHARED_CENSUS=0` turns it off. Measured here before it went in,
+    on and off in turn in the prologue's cell (2560x1440, DLSS performance,
+    FSR 3 frame generation, RTX 3090 Ti): 32.9, 33.0 and 32.9 frames a second
+    with it, 32.9 and 33.0 without; the frame time's 99th percentile 42.5 to
+    44.5 ms with, 44.2 and 45.6 without. On this PC the same line leads:
+    8,050 MB in 1,305 such windows, which its 24 GB card's budget has room
+    for.
+    **The decoder's priority (mlodyadrian, pull request 37, after the audio
+    thread of Wallsy19/scorpion-emu).** The layer's helper threads run above
+    normal priority; on a processor of 8 cores without second threads (an
+    i7-9700K) they starved the XMA decoder, a voice's ring ran dry and the
+    sound glitched, with frame generation and without. The decoder's thread
+    now joins Windows' "Pro Audio" class at the highest priority; on that PC
+    the glitches were gone, by ear. Upstream fixed the same symptom with the
+    plain priority (its issue 1970), so the switch has upstream's name and
+    takes both: `VICTORY_XMA_PRIORITY=audio` (what it is unless set) or a
+    level from -2 to 2 (upstream's is 1; 0 leaves the thread as Windows made
+    it, and the pull request's own `VICTORY_AUDIO_PRIORITY=0` still does the
+    same). In the cell on 16 cores it costs nothing that can be measured:
+    32.9 to 33.0 frames a second with it, 33.1 without. Not measured: a
+    processor of 6 cores, and whether the plain priority is enough on the
+    9700K (its owner is comparing the four settings there).

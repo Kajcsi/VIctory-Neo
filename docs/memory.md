@@ -93,7 +93,19 @@ is there to avoid.
    a minute later with the game running on; in play it then holds 6 to 16 GB. In
    the ten seconds after a hand-back in the cell there were 2 to 6 frames over
    50 ms, where the ten seconds before had 9 to 17 (the camera was swinging in
-   both).
+   both). In real play it has a price all the same: futurepro62 ported the
+   hand-back to another tree and measured a mission of 34 minutes on a PC of
+   32 GB (issue 39): twelve hand-backs, the working set from 13 to 20 GB down
+   to 2 to 3 GB each time in about two seconds, free memory higher than
+   without it (5.0 GB at the median against 3.7 to 4.2), and in the ten
+   seconds around a hand-back 52 frames over 100 ms a minute against 35
+   elsewhere, the two longest frames of the session among them. Eight of the
+   twelve were for size, not for shortage: whether two fifths is too eager
+   a line for 32 GB is open (`VICTORY_TRIM_SET_MB` moves it).
+   A minimum working set pinned on the process (`SetProcessWorkingSetSizeEx`,
+   as some launchers do to "keep the game in RAM") and the hand-back cannot
+   both be on: the floor wins, and nothing is handed back below it. Neo sets
+   no such floor.
 2. **Does the same at once when the PC runs short** (29 November): below a
    tenth of the PC's memory free, 3 GB at least and 8 GB at most. On the 32 GB
    stand-in free memory fell to 263 MB while the world loaded; one hand-back
@@ -124,6 +136,19 @@ Switches: `VICTORY_LOW_MEMORY=0` (points 1 to 3 off; `--keep-memory`),
 `VICTORY_TRIM=0` (no hand-back at all), `VICTORY_TRIM_MB=<n>` (the line of free
 memory) and `VICTORY_TRIM_SET_MB=<n>` or `auto` (the size); the last two are an
 ask of their own with the rest off.
+
+## What the log says about it
+
+Every five seconds a line on `victory_gpu::memory` lists what of the PC
+memory shared with the card (DXGI's non-local group) the layer holds, by kind
+and by the source line that asked for it, largest first, then the sum, the
+part of the group's use the sum does not cover (the driver's own, and places
+not counted) and the group's use and budget (Anxwiety's census, pull request
+36; `VICTORY_SHARED_CENSUS=0` turns it off; pieces cut from pool blocks are in
+brackets and not summed, their blocks hold the memory). The hand-back's line
+and the pressure line end with the process's private bytes and the shared
+group's use. A PC of 16 GB runs out of that group's budget before it runs
+out of anything else (issue 26), and this line is where it shows.
 
 ## The page file, and what happens when the game closes
 
