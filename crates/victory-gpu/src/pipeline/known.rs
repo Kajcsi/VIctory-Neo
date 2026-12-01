@@ -30,6 +30,7 @@ use windows::core::PCSTR;
 
 use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
+pub use super::live_mesh::report as report_live_meshes;
 
 const SHADERS: &str = "known-shaders.bin";
 const PIPELINES: &str = "known-pipelines.bin";
@@ -234,7 +235,65 @@ pub fn keep_library() {
 /// lets each go again: the driver's cache on disk keeps them. `each` is told
 /// the number before, and what came of it after: milliseconds and whether
 /// there is one.
-pub fn make(dir: &Path, which: &[usize], mut each: impl FnMut(usize, Option<(f64, bool)>)) {
+pub fn make(dir: &Path, which: &[usize], each: impl FnMut(usize, Option<(f64, bool)>)) {
+    make_with(dir, which, each, |_, shaders, graphics| {
+        HostPipeline::new(shaders, graphics, super::live_mesh::Use::Offline).is_some()
+    });
+}
+
+/// Prepare the explicitly named mesh recipes on the one device the title will use. This
+/// runs after runtime configuration, outside the host device's OnceLock initializer.
+pub fn prepare_live_meshes() {
+    let Some(selected) = super::live_mesh::selected() else { return };
+    if selected.is_empty() { return; }
+    let Some(dir) = super::library::folder() else { return };
+    if std::panic::catch_unwind(|| prepare_selected_meshes(&dir, &selected)).is_err() {
+        tracing::warn!("process-local mesh preparation failed; continuing with ordinary pipeline creation");
+    }
+}
+
+fn prepare_selected_meshes(dir: &Path, selected: &[String]) {
+    let mut items: HashMap<_, _> = selected.iter().map(|k| (k.clone(), super::live_mesh::Seen::empty())).collect();
+    let mut wanted = HashMap::<[u8; 16], &String>::new();
+    for key in selected {
+        let id = std::array::from_fn(|i| u8::from_str_radix(&key[2*i..2*i+2], 16).expect("validated hexadecimal key"));
+        wanted.insert(id, key);
+    }
+    let mut indices = HashMap::new();
+    walk_pipelines(dir, |n, bytes| {
+        if let Some((id, _)) = bytes.split_first_chunk::<16>() && let Some(&key) = wanted.get(id) {
+            indices.entry(key.as_str()).or_insert(n);
+        }
+    });
+    let mut which = Vec::new();
+    let mut names = HashMap::new();
+    for key in selected {
+        if let Some(&n) = indices.get(key.as_str()) {
+            which.push(n);
+            names.insert(n, key);
+        }
+    }
+    make_with(dir, &which, |_, _| {}, |n, shaders, graphics| {
+        let key = names[&n];
+        if !shaders.iter().any(|shader| shader.stage == "mesh") || super::make::recipe_key(shaders, graphics) != *key {
+            return false;
+        }
+        let Some(item) = items.get_mut(key) else { return false };
+        // A bad recipe is a miss. Pending::make_with has the same unwind boundary in play.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            HostPipeline::new(shaders, graphics, super::live_mesh::Use::Preparing(&mut item.entry)).is_some()
+        })).unwrap_or(false)
+    });
+    super::live_mesh::install(items);
+}
+
+fn make_with(
+    dir: &Path,
+    which: &[usize],
+    mut each: impl FnMut(usize, Option<(f64, bool)>),
+    mut make: impl FnMut(usize, &[Arc<Shader>], Option<&GraphicsState>) -> bool,
+) {
+    if which.is_empty() { return; }
     let mut places = HashMap::new();
     walk_shaders(dir, |stage, hash, at, len| {
         places.insert(hash, (stage, at, len));
@@ -258,9 +317,7 @@ pub fn make(dir: &Path, which: &[usize], mut each: impl FnMut(usize, Option<(f64
         let Some(entry) = entries.get(n) else { continue };
         each(*n, None);
         let began = std::time::Instant::now();
-        let made = parse(entry, &mut read)
-            .and_then(|(shaders, g)| HostPipeline::new(&shaders, g.as_deref()))
-            .is_some();
+        let made = parse(entry, &mut read).is_some_and(|(shaders, g)| make(*n, &shaders, g.as_deref()));
         each(*n, Some((began.elapsed().as_secs_f64() * 1e3, made)));
     }
 }
@@ -343,7 +400,7 @@ macro_rules! numbers {
 
 impl GraphicsState {
     /// The state as bytes.
-    fn put(&self, out: &mut Vec<u8>) {
+    pub(super) fn put(&self, out: &mut Vec<u8>) {
         out.push(u8::from(self.depth_bounds));
         for f in [self.rasterizer.DepthBiasClamp, self.rasterizer.SlopeScaledDepthBias] {
             out.extend(f.to_le_bytes());

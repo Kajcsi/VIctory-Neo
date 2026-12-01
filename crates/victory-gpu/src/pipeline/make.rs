@@ -296,12 +296,7 @@ impl Pending {
         graphics: Option<Box<GraphicsState>>,
         dead_rt: DeadRtPolicy,
     ) -> Pending {
-        let mut key = blake3::Hasher::new();
-        for s in &shaders {
-            key.update(s.stage.as_bytes());
-            key.update(s.hash.as_bytes());
-        }
-        key.update(graphics.as_ref().map(|g| g.describe()).unwrap_or_default().as_bytes());
+        let key = recipe_key(&shaders, graphics.as_deref());
         let scene_input = scene_input(&shaders);
         let screen = (graphics.as_ref().is_some_and(|g| g.screen_pass())
             && shaders.iter().all(|s| s.stage != "mesh"))
@@ -317,7 +312,7 @@ impl Pending {
             was_slow: AtomicBool::new(false),
             asked_frame: AtomicU64::new(0),
             made: OnceLock::new(),
-            key: key.finalize().to_hex()[..32].to_owned(),
+            key,
             used: AtomicBool::new(false),
         }
     }
@@ -329,7 +324,7 @@ impl Pending {
     fn make(&self) {
         self.make_with(|| {
             let began = Instant::now();
-            let made = HostPipeline::new(&self.shaders, self.graphics.as_deref());
+            let made = HostPipeline::new(&self.shaders, self.graphics.as_deref(), super::live_mesh::Use::Playing(&self.key));
             super::library::note_time(&self.key, began.elapsed().as_millis() as u64);
             made
         });
@@ -388,8 +383,37 @@ pub(crate) fn hashes(p: &Pending) -> String {
     hashes.join("+")
 }
 
+pub(super) fn recipe_key(shaders: &[Arc<Shader>], graphics: Option<&GraphicsState>) -> String {
+    let mut key = blake3::Hasher::new();
+    for shader in shaders {
+        key.update(shader.stage.as_bytes());
+        key.update(shader.hash.as_bytes());
+    }
+    key.update(graphics.map(|g| g.describe()).unwrap_or_default().as_bytes());
+    key.finalize().to_hex()[..32].to_owned()
+}
+
 /// Signalled whenever a worker has made a pipeline.
 static DONE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+
+pub(super) const REPORT_WAIT: Duration = Duration::from_millis(50);
+
+/// Opt in to slow ordinary waits and their corresponding slow host mesh calls.
+pub(super) fn report_waits() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PIPELINE_WAIT_REPORT").is_some_and(|v| v == "1"))
+}
+
+fn ordinary_wait_outcome<T>(elapsed: Duration, result: Option<&Option<T>>) -> Option<&'static str> {
+    if elapsed < REPORT_WAIT {
+        return None;
+    }
+    Some(match result {
+        Some(Some(_)) => "ready",
+        Some(None) => "refused",
+        None => "pending_at_timeout",
+    })
+}
 
 /// Waiting allowed per title frame, over all threads.
 fn wait_budget() -> Duration {
@@ -608,15 +632,19 @@ fn wait(p: &Pending, frame: u64) {
     let started = Instant::now();
     let (lock, done) = &DONE;
     let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
-    while p.made.get().is_none() {
+    let result = loop {
+        if let Some(result) = p.made.get() {
+            break Some(result);
+        }
         let rest = left.saturating_sub(started.elapsed());
         if rest.is_zero() {
-            break;
+            break None;
         }
         held = done.wait_timeout(held, rest).unwrap_or_else(|e| e.into_inner()).0;
-    }
+    };
     drop(held);
-    let waited = started.elapsed().min(left);
+    let elapsed = started.elapsed();
+    let waited = elapsed.min(left);
     if screen && waited > Duration::from_millis(500) {
         tracing::info!(
             ms = waited.as_millis() as u64,
@@ -641,6 +669,13 @@ fn wait(p: &Pending, frame: u64) {
         crate::copystat::C::PipelineWaitUs,
         started.elapsed().as_micros() as u64,
     );
+    if !screen && let Some(outcome) = ordinary_wait_outcome(elapsed, result) && report_waits() {
+        tracing::info!(
+            frame, recipe = %p.key, shaders = ?p.shaders, waited_ms = elapsed.as_millis() as u64,
+            budget_left_ms = left.as_millis() as u64, outcome, tid = crate::host::thread_id(),
+            "wait for an ordinary pipeline"
+        );
+    }
 }
 
 const NOT_QUEUED: u8 = 0;
@@ -891,6 +926,15 @@ fn drained() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_wait_reports_threshold_and_result_seen_by_waiter() {
+        let early = REPORT_WAIT - Duration::from_nanos(1);
+        assert_eq!(ordinary_wait_outcome(early, Some(&Some(()))), None);
+        assert_eq!(ordinary_wait_outcome(REPORT_WAIT, Some(&Some(()))), Some("ready"));
+        assert_eq!(ordinary_wait_outcome::<()>(REPORT_WAIT, Some(&None)), Some("refused"));
+        assert_eq!(ordinary_wait_outcome::<()>(Duration::from_millis(500), None), Some("pending_at_timeout"));
+    }
 
     #[test]
     fn worker_count_follows_the_processors_and_the_switch() {

@@ -890,6 +890,8 @@ pub mod known;
 #[cfg(windows)]
 mod library;
 #[cfg(windows)]
+mod live_mesh;
+#[cfg(windows)]
 mod make;
 #[cfg(windows)]
 pub(crate) mod samplers;

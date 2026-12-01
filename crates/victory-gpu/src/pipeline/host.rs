@@ -444,7 +444,7 @@ fn refuse(reason: &'static str, shaders: &[Arc<Shader>]) -> Option<HostPipeline>
 impl HostPipeline {
     /// A host pipeline for vertex and pixel shaders with the graphics
     /// state `g`, or for one compute shader.
-    pub(crate) fn new(shaders: &[Arc<Shader>], g: Option<&GraphicsState>) -> Option<HostPipeline> {
+    pub(super) fn new(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, live: super::live_mesh::Use<'_>) -> Option<HostPipeline> {
         // For the report when the host device is removed: what this thread
         // has in the library from here on.
         super::library::label(format!("{shaders:?}"));
@@ -464,6 +464,9 @@ impl HostPipeline {
             );
         }
         let mesh = find("mesh");
+        if live.preparing() && mesh.is_none() {
+            return None;
+        }
         let stages = if let Some(cs) = compute {
             vec![(cs, D3D12_SHADER_VISIBILITY_ALL)]
         } else {
@@ -613,6 +616,9 @@ impl HostPipeline {
             }
             bound.push(stage);
         }
+        if live.preparing() && samplers.is_empty() {
+            return None;
+        }
         let (root, root_blob) = match root_signature(&host.device, &params, &samplers, compute.is_some()) {
             Ok(root) => root,
             Err(e) => {
@@ -726,8 +732,33 @@ impl HostPipeline {
                 &[&code_bytes(&ms), &code_bytes(&ps)],
                 &state,
             );
-            let pso = match mesh_pipeline(&host.device, &root, ms, ps, g, depth_bounds, &name) {
-                Ok(pso) => pso,
+            let recipe = match &live {
+                super::live_mesh::Use::Playing(key) => Some(*key),
+                _ => None,
+            };
+            let live = if samplers.is_empty() { super::live_mesh::Use::Offline } else { live };
+            let (root, pso) = match live.resolve(
+                &host.device,
+                root,
+                || super::live_mesh::description(&root_blob, &code_bytes(&ms), &code_bytes(&ps), g, depth_bounds),
+                |root| {
+                    let report = recipe.filter(|_| super::make::report_waits()).map(|key| (key, std::time::Instant::now()));
+                    let made = mesh_pipeline(&host.device, root, ms, ps, g, depth_bounds, &name);
+                    if let Some((key, began)) = report {
+                        let elapsed = began.elapsed();
+                        if elapsed >= super::make::REPORT_WAIT {
+                            tracing::info!(
+                                target: "victory_gpu::pipeline::make", recipe = %key, description = %name,
+                                static_samplers = samplers.len(), host_ms = elapsed.as_millis() as u64,
+                                accepted = made.is_ok(), tid = crate::host::thread_id(), shaders = ?shaders,
+                                "slow host mesh pipeline call"
+                            );
+                        }
+                    }
+                    made
+                },
+            ) {
+                Ok(pair) => pair,
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "host mesh pipeline refused");
                     host.log_messages();
@@ -1198,6 +1229,64 @@ mod tests {
             super::super::library::LOADED.load(Ordering::Relaxed) > loaded,
             "the mesh pipeline was compiled again instead of loaded from the library"
         );
+    }
+
+    /// Exercise the linear 3D LUT sampler used in the existing lut3d_probe. The
+    /// returned COM pair is exactly the one compiled with that sampler; changing
+    /// its filter on the same device must not hand that pair to the new draw.
+    #[test]
+    fn live_mesh_keeps_its_root_and_rejects_another_lut_filter() {
+        use super::super::live_mesh::{Seen, Use, description};
+        let Some(host) = host() else { return };
+        if !host.mesh_shaders() { return; }
+        let Some(dxc) = dxc() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let ms = compile(&dxc, dir.path(), MS, "ms_6_5");
+        let ps = compile(&dxc, dir.path(), "SamplerState s : register(s0);
+            float4 main() : SV_Target {
+                Texture3D<float4> lut = ResourceDescriptorHeap[0];
+                return lut.SampleLevel(s, float3(0.13, 0.21, 0.37), 0);
+            }", "ps_6_6");
+        let linear = D3D12_STATIC_SAMPLER_DESC {
+            Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+            AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            MaxAnisotropy: 1,
+            ComparisonFunc: D3D12_COMPARISON_FUNC_ALWAYS,
+            MaxLOD: f32::MAX,
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+            ..Default::default()
+        };
+        let point = D3D12_STATIC_SAMPLER_DESC { Filter: D3D12_FILTER_MIN_MAG_MIP_POINT, ..linear };
+        let (root, linear_blob) = root_signature(&host.device, &[], &[linear], false).unwrap();
+        let (_other_root, point_blob) = root_signature(&host.device, &[], &[point], false).unwrap();
+        let mut g = GraphicsState::default();
+        g.depth.DepthEnable = false.into();
+        g.targets.NumRenderTargets = 1;
+        g.targets.RTFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+        let identity = |root: &[u8]| description(root, &ms, &ps, &g, false);
+        let mut seen = Seen::empty();
+        let originals = Use::Preparing(&mut seen.entry).resolve(
+            &host.device, root, || identity(&linear_blob),
+            |r| mesh_pipeline(&host.device, r, code(&ms), code(&ps), &g, false, "local LUT test"),
+        ).expect("prepared on this device");
+        let cached = seen.lookup("test", &host.device, || identity(&linear_blob)).expect("same static sampler");
+        assert_eq!(cached.0, originals.0);
+        assert_eq!(cached.1, originals.1);
+        assert!(seen.lookup("test", &host.device, || identity(&point_blob)).is_none());
+        if let Ok(adapter) = crate::host::warp_adapter() {
+            use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+            let mut other: Option<ID3D12Device> = None;
+            // SAFETY: the live WARP adapter and output have the required types.
+            if unsafe { D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut other) }.is_ok()
+                && let Some(other) = other
+                && other != host.device
+            {
+                assert!(seen.lookup("test", &other, || identity(&linear_blob)).is_none());
+            }
+        }
+        eprintln!("checked hardware mesh PSO identity and static LUT filter");
     }
 
     fn targets(formats: &[DXGI_FORMAT]) -> D3D12_RT_FORMAT_ARRAY {
