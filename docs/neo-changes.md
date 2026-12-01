@@ -1135,8 +1135,8 @@ profiler, and A/B switches that flip while the game runs.
     **Measured here** (RTX 3090 Ti, 2560x1440, DLSS performance, FSR 3
     frame generation): the cell at 33.5, 33.7, 33.5 and 33.6 frames a second with it where `main`
     made 33.5 and 33.8 in turn, the picture otherwise the same, 630 tests passing.
-    The patch itself is too rare here to count out: 1 clear case in the 31
+    The patch itself is too rare here to count out: 1 clear case in the 30
     cell runs of the day before the fix (`victory-tools`' own count of dark
-    parts on the wall's strip in the last screenshots), and 0 in 4 runs
+    parts on the wall's strip in the last screenshots), and 0 in 5 runs
     with it. That is no proof by itself; the cause and the other PC's
     count are.
