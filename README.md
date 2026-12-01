@@ -490,10 +490,17 @@ windows smaller is the open work there; two quick ways were measured on
   `maxTexUpgradesPerFrame` from 5 to 10 (textures arrive sooner). Cards with 16 GB kept room in the
   reports that came after the fix of 29 November (below); 10 and 12 GB are
   not measured here.
-- **A dark patch on a wall, in some runs.** In about one run in eight (on
-  28 November 7 of some 55, on builds with and without the changes below), the
-  wall to the left of the character in the cell shows a dark patch with
-  blocky edges for the whole run; cause not found yet.
+- **A dark patch on a wall, in some runs: a cause found, and not yet
+  counted out here.** In some runs (7 of some 55 on 28 November, 1 of 31 on
+  1 December) the wall to the left of the character in the cell shows a
+  dark patch with blocky edges for the whole run. gtport646 traced it
+  ([issue 3](https://github.com/KyleS98/VIctory-Neo/issues/3)) to a barrier
+  the game records on a depth texture, which the layer put on only one of
+  the texture's two host twins, so that the tiled lighting could read
+  material classes still being written; sub-north's fix for it is in from
+  1 December. On their RTX 4090: the patch in 2 launches of 5 before and
+  0 of 12 after. Here it was too rare to prove by counting (4 runs with
+  the fix, 0 with a patch); a run that still shows it is worth a report.
 - **Windows seen from a dark room are very bright**, with a wide glow: the
   room gets less light than the title's own rays would bring it, and the
   picture is exposed for the room.

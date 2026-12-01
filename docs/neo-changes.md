@@ -1114,3 +1114,29 @@ profiler, and A/B switches that flip while the game runs.
     The cell, standing: 33.8 and 34.0 frames a second with it where `main` made 33.6 and 33.6
     in turn, the picture the same; 36 of 36 mirror views lit in one such
     run.
+
+40. **A barrier on a depth texture waits for both of its twins** (1 December;
+    sub-north's fix, found for this tree by gtport646). A depth-stencil
+    texture has two host twins that shaders write through unordered
+    access: the stencil plane's and, since the tiled lighting writes its
+    material classes that way, the depth plane's. A UAV barrier the title
+    records is on the whole texture; the layer put it on the first twin
+    alone. So `CS_Tiling_Generate_Opaque` could read classes that
+    `CS_GenerateMaterialMasks` was still writing, or the frame before's,
+    and the deferred lighting shaded tiles with the wrong class: the dark
+    patch with blocky edges on the cell's left wall that this list's README
+    had as "cause not found" since 28 November. gtport646 named the cause
+    and the fix on issue 3: sub-north/Subsystem `664d7ec6`, "Wait for a
+    depth plane's twin in a UAV barrier". It applies to this tree as it is
+    and is taken so, with its test (a UAV barrier on a 16-bit depth-stencil
+    texture names both plane twins).
+    **Measured there** (gtport646, RTX 4090, the cell): the patch in 2
+    launches of 5 before, 0 of 12 and later 0 of 13 after.
+    **Measured here** (RTX 3090 Ti, 2560x1440, DLSS performance, FSR 3
+    frame generation): the cell at 33.5, 33.7, 33.5 and 33.6 frames a second with it where `main`
+    made 33.5 and 33.8 in turn, the picture otherwise the same, 630 tests passing.
+    The patch itself is too rare here to count out: 1 clear case in the 31
+    cell runs of the day before the fix (`victory-tools`' own count of dark
+    parts on the wall's strip in the last screenshots), and 0 in 4 runs
+    with it. That is no proof by itself; the cause and the other PC's
+    count are.
