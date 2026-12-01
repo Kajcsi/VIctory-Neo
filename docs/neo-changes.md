@@ -868,3 +868,130 @@ profiler, and A/B switches that flip while the game runs.
     32.9 to 33.0 frames a second with it, 33.1 without. Not measured: a
     processor of 6 cores, and whether the plain priority is enough on the
     9700K (its owner is comparing the four settings there).
+
+32. **Upstream's main of 30 November merged; the rule in it that tears the
+    hair left out; its card meter off; the hand-back looked at while the
+    world loads** (30 November, on the branch
+    `work/upstream-merge-2026-11-30`, not on `main` yet: see the end).
+    **What was merged.** trustno1-coder/VIctory-NVIDIA at `e1251c31`, 1,860
+    commits past the `f9dfb76f` Neo stood on, into Neo's main with pull
+    requests 36 and 37. 54 files were changed on both sides. Where both had
+    rewritten the same thing the merge takes upstream's and puts Neo's own
+    work back on top: the play options (`--fsr`, `--smooth`, `--keep-memory`,
+    `--card-mb`, `--texture-max`, `--native-mouse`, `--keys`), AMD's upscaler
+    and FSR 3 frame generation without DLSS, the memory hand-back and the
+    driver cache-file pass, the texture cap for small cards, the settings
+    for cards under 9 GB, the list threads by core count, the title's and the
+    layer's processors, the stall watch and the long-frame lines, the mirror's
+    plane before its draw, the ambient estimate's roles, the census and the
+    decoder's priority (item 31).
+    **What changes for the player.** The shaders have to be made again once
+    (the preload). Keyboard and mouse are upstream's now: the same aiming
+    and, with `--keys pc`, the same keys as before (upstream's `bindings.ini`
+    with E, C and H added), but **F9** lets go of the mouse where Neo had F5
+    and **F8** is the vehicle camera's re-centring where it had F6;
+    `VICTORY_PAD_KEYS` is gone. `--smooth` is `VICTORY_SMOOTH=1` under the
+    hood (upstream has taken `VICTORY_PACE` for a pacing of its own with
+    another meaning). `VICTORY_S_FULL_SCENE` is gone: upstream's launcher
+    makes the same fallback on the Series S profile.
+    **What comes with it.** The title's own exit after a stall of 30 s is
+    told to stand down (`VICTORY_TITLE_WATCHDOG=1` leaves it), which is the
+    `+0x23cf683` end of most "Failed" reports. The particle light atlas
+    programs run as local waves and a loop in their folded form is fixed
+    (upstream measured 4 to 8 frames a second indoors becoming 26 to 31 on
+    an NVIDIA card; issue 25 here is the same programs). Textures are made
+    from their small levels when the card has no room and grown later. Frame
+    generation gets the picture's rectangle where the scene is letterboxed.
+    The map can be dragged and the game's menus used with the mouse; F1 has
+    KEY BINDINGS, the graphics card to use, and VEHICLE AUTO-CENTER. A loop
+    whose count the program fixes runs in full (it replaces Neo's list for
+    the environment table of item 16). Hardware ray tracing has begun
+    (`VICTORY_HW_RT`, off). None of these was measured here beyond the runs
+    below.
+    **The fault in it.** Upstream's `main` as it is tears the hair into
+    strands across the whole screen (every run here, and a wave of reports
+    on its tracker since its v2026.11.30.01) and makes 23.3 frames a second
+    in the cell where its build of the day before made 29.6. A bisect over
+    the 120 pull requests it merged on the morning of 29 November (118 of
+    them compile only with a later repair on top) ended at its #2357, new
+    rules for the shader optimizer, and of those at one: `(x >> s) & m`
+    becoming `x >> s` where the mask covers every bit the shift leaves, for
+    the pair shift 16, mask 0xFFFF alone. It is right on paper. It tears the
+    hair only together with the REUSE pass, which then merges two
+    `LegacyF16ToF32` calls into one: with the rule and without REUSE the
+    hair is whole, and in the hair-strand vertex program the two versions
+    differ in those two masks and nothing else. The strands are also what
+    costs the frames: with the rule 24.5 frames a second and 141 frames in a
+    thousand over 50 ms, without it 30.5 and 13. Here the mask after a
+    logical right shift is kept (`opt.rs`; the half of the rule that folds
+    to zero stays). Upstream's contributors had found the same pull request
+    and the same rule 25 minutes earlier (cafeoh's #4567, a revert of all of
+    #2357; VibeCodeGuy's check that the programs are otherwise equal); what
+    was added there from here is the REUSE result, the single pair, and that
+    it is the frame-time regression too. Why the card's compiler reads the
+    merged call differently is not known.
+    **The translator** is upstream's, with what Neo had that it lacks put
+    back: a 64-lane compute program is folded before any other form is tried
+    (Neo's order since 29 November; `VICTORY_WAVE_FOLDED=after` and `=last`
+    are upstream's two orders, `0` none; all three orders gave the same
+    picture and the same speed in the cell), Melow-code's fixes to the folded
+    forms (every branch on a lane mask taken by the wave, a label reached
+    with EXEC as any run left it, `v_cmpx` and its EXEC, the first lane of
+    an empty EXEC, an SDWA compare into EXEC, DPP16's row mask, a register
+    range past the program's, a panic that leaves the thread as it was, the
+    joins a late mask join reads) and his carry of `s_lshl<n>_add_u32`. Of
+    the cell's 114 such programs 107 fold. Not carried, because upstream has
+    its own or the folded form covers it: the shader bins' offsets, the list
+    for the environment table, the two reverts of item 13 (the programs
+    those kept as they are fold now, 17 of them, or take the wave-wide form,
+    3).
+    **Its card meter is off.** Upstream times every list on the card (two
+    timestamp queries and a resolve a list, 216 lists a frame, in every
+    build). Where the card is the frame's limit that cost 1 to 2 frames a
+    second here: 29.5 and 29.5 with it, 30.6 and 31.5 without.
+    `--set VICTORY_CARD_METER=1` turns it on.
+    **The hand-back is looked at while the world loads.** A run of the merge
+    ended with the PC's free memory at 364 MB and the process at 45 GB,
+    nothing handed back: the look that decides it is made by the
+    submissions' sweep, and for forty seconds of the world's load nothing
+    was submitted (the run before had left 10 GB less free than usual).
+    Neo's main has the same gap. A thread of its own now makes that look
+    once a second whenever the sweep has not for two.
+    **Measured** (RTX 3090 Ti, Ryzen 9 9950X3D; the prologue's cell at
+    2560x1440, DLSS performance, FSR 3 frame generation unless said):
+
+    | | frames a second | frame time, median / 99th percentile | frames over 50 ms in a thousand | hair |
+    |---|---|---|---|---|
+    | Neo's main (item 31) | 32.9 to 33.2 | 30 / 43 to 46 ms | 2 to 10 | whole |
+    | upstream `e1251c31` as it is | 23.3 | 40 / 88 | 166 | torn |
+    | the merge as upstream's code has it | 24.2 to 24.8 | 39 / 82 to 85 | 141 to 161 | torn |
+    | the merge with the mask kept | 29.5, 29.5 | 34 / 46 to 47 | 10 to 12 | whole |
+    | and the card meter off (this branch) | 30.6, 30.6, 30.6 | 32 / 45 to 46 | 7 to 11 | whole |
+    | Series S profile, DLSS quality: Neo's main | 36.3 | 27 / 37 | 0.2 | whole |
+    | Series S profile: this branch | 35.1 | 28 / 41 | 3.6 | whole |
+
+    The walk with camera turns, keyboard and mouse, `--smooth` (on the
+    build before the last change): 29.2 frames a second, 33 slow frames and
+    36 frames over 50 ms in the minute of turns, one frame differing from
+    the next by 3.2 ms (Neo's main: 28 to 30, 38 to 46, 41 to 48, 4.2 to
+    4.5); the view moved with every step of the script and the prompts show
+    keys. The first house: both builds started and played without an error;
+    the merge's start was in the bathroom, and its round mirror shows the
+    reflection (27 frames a second there, Neo's main 28 in the living room:
+    one run each in different rooms, so no comparison). Three runs of the
+    cell back to back, the first starting with 27.7 GB free: each handed
+    memory back while the world loaded and ran to its end.
+    The tests: the launcher's 99, the optimizer's 31, the lint in its four
+    passes. One of upstream's tests
+    (`xmem::tests::a_read_by_range_waits_only_for_a_remapping_that_meets_it`)
+    fails in the whole suite on this PC and passes alone; it does the same
+    on upstream's own main.
+    **Why a branch.** With everything above the merge is still about two and a half
+    frames a second under Neo's main in the cell on this PC (30.6 against
+    33.0 to 33.2), and one on the Series S profile. The card is the limit in
+    both, and the merge keeps it busy about two milliseconds longer a
+    frame; it is not upstream's memory settings (29.9 with them off), not
+    its bench settings of 30 November (29.2), not the folding order (29.5 to
+    29.9), and the card meter is already off. Until that is
+    found, which build is `main` is a choice between upstream's fixes and
+    those frames.

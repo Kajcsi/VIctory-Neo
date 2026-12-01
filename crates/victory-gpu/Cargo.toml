@@ -8,11 +8,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-mimalloc = { workspace = true, optional = true }
 blake3.workspace = true
+# mimalloc (MIT) as the global allocator instead of the Windows heap (after HotScarlett).
+mimalloc = { version = "0.1.52", default-features = false }
 zlib-rs.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
+tempfile.workspace = true
 victory-formats.workspace = true
 victory-pipeline.workspace = true
 victory-shader = { workspace = true, features = ["host"] }
@@ -20,21 +22,17 @@ victory-shader = { workspace = true, features = ["host"] }
 [build-dependencies]
 blake3.workspace = true
 
-[dev-dependencies]
-tempfile.workspace = true
-
 [features]
 # Debugging switches (frame capture, the host debug layer, per-draw data).
 diagnostics = []
-# Our own allocations come from mimalloc (a cache of blocks per thread), not
-# from the process heap that the title's threads and the drivers use too.
-mimalloc = ["dep:mimalloc"]
+# The A/B switches (`VICTORY_AB`, crate::ab) without the rest of diagnostics.
+ab = []
 
 [lints]
 workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_WinTrust", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 windows = { workspace = true, features = [
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D_Dxc",

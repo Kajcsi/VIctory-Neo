@@ -1,19 +1,19 @@
 //! Keyboard key caps in place of the title's gamepad button pictures.
 //!
 //! The title draws a control's prompt as an icon of one UI movie, picked by
-//! an icon number, and has icons for gamepad controls only. [`key_caps_for`]
-//! redraws that movie: each icon becomes the key (or mouse input) that the
-//! running layout ([`PadInputs`]) puts on the icon's control, and an icon
-//! whose control has none keeps its picture. [`hook`] hands the redrawn movie
-//! to the title. The movie is recognised by its structure, and nothing of it
-//! is kept here. Prompts do not follow rebinding or a device change, and the
+//! an icon number, and has icons for gamepad controls only. [`key_caps`]
+//! redraws that movie: each icon becomes the key that the keyboard's stand-in
+//! gamepad binds to the icon's control. [`hook`] hands the redrawn movie to
+//! the title. The movie is recognised by its structure, and nothing of it is
+//! kept here. Prompts do not follow rebinding or a device change, and the
 //! title's animated prompts keep their own pictures.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use victory_core::pad::{
-    PadControl, PadInput, PadInputs, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT,
-    VK_TAB, VK_UP,
+    PadControl, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
+    fallback_key,
 };
 use victory_formats::gfx::{
     self, Change, Contour, Depth, Edge, Movie, Placement, Point, ShapeBody, Sprite,
@@ -137,58 +137,76 @@ pub(crate) struct Glyph {
 }
 
 /// What a key cap shows for a virtual key; `None` for a key without one.
+/// Mouse buttons (virtual keys 1, 2, 4, 5 and 6) and the modifiers are there
+/// for the mouse and keyboard bindings ([`use_bound_keys`]); the stand-in
+/// pad binds none of them.
 fn key_label(virtual_key: u8) -> Option<&'static str> {
     const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     const DIGITS: &str = "0123456789";
     Some(match virtual_key {
+        0x01 => "LMB",
+        0x02 => "RMB",
+        0x04 => "MMB",
+        0x05 => "M4",
+        0x06 => "M5",
         VK_BACK => "\u{232B}",
         VK_TAB => "Tab",
         VK_RETURN => "\u{21B5}",
+        0x10 | 0xA0 | 0xA1 => "Shift",
+        0x11 | 0xA2 | 0xA3 => "Ctrl",
+        0x12 | 0xA4 | 0xA5 => "Alt",
         VK_ESCAPE => "Esc",
+        0x20 => "Space",
         VK_LEFT => "\u{2190}",
         VK_UP => "\u{2191}",
         VK_RIGHT => "\u{2192}",
         VK_DOWN => "\u{2193}",
-        0x14 => "Caps",
-        0x20 => "Space",
-        0xA0 | 0xA1 => "Shift",
-        0xA2 | 0xA3 => "Ctrl",
-        0xA4 | 0xA5 => "Alt",
-        b'A'..=b'Z' => {
-            let at = usize::from(virtual_key - b'A');
-            LETTERS.get(at..=at)?
-        }
         b'0'..=b'9' => {
             let at = usize::from(virtual_key - b'0');
             DIGITS.get(at..=at)?
+        }
+        b'A'..=b'Z' => {
+            let at = usize::from(virtual_key - b'A');
+            LETTERS.get(at..=at)?
         }
         _ => return None,
     })
 }
 
-/// What a key cap shows for an input; `None` for one without a label.
-fn input_label(input: PadInput) -> Option<&'static str> {
-    match input {
-        PadInput::Key(virtual_key) => key_label(virtual_key),
-        PadInput::MouseLeft => Some("LMB"),
-        PadInput::MouseRight => Some("RMB"),
-        PadInput::MouseMiddle => Some("MMB"),
-        PadInput::MouseMove => Some("Mouse"),
-    }
+/// The keys F1's MOUSE AND KEYBOARD binds to each control (`bindings.ini`),
+/// when it is on: the prompts show those in place of the stand-in pad's.
+static BOUND_KEYS: OnceLock<Vec<(PadControl, Vec<u8>)>> = OnceLock::new();
+
+/// Has the prompts show `keys` (each control's keys, first choice first)
+/// instead of the stand-in pad's. Called before the hook is placed; `false`
+/// when keys were given already. A control that none of its keys can name
+/// (bound to the mouse wheel, or not at all: the right stick is the mouse)
+/// keeps its gamepad picture.
+pub fn use_bound_keys(keys: Vec<(PadControl, Vec<u8>)>) -> bool {
+    BOUND_KEYS.set(keys).is_ok()
 }
 
-/// The labels of an icon's controls; `None` when a control has no input or
-/// its input no label. One input on every control of an icon (the mouse on
-/// a stick) is shown once.
-fn input_labels(controls: &[PadControl], inputs: &PadInputs) -> Option<Vec<&'static str>> {
-    let mut labels: Vec<&'static str> = controls
+fn input_labels(controls: &[PadControl]) -> Option<Vec<&'static str>> {
+    labels_for(BOUND_KEYS.get().map(Vec::as_slice), controls)
+}
+
+/// [`input_labels`] with the bound keys given: with them, a control shows
+/// the first of its keys that has a label; without, the stand-in pad's key.
+fn labels_for(
+    bound: Option<&[(PadControl, Vec<u8>)]>,
+    controls: &[PadControl],
+) -> Option<Vec<&'static str>> {
+    controls
         .iter()
-        .map(|&control| input_label(inputs.get(control)?))
-        .collect::<Option<_>>()?;
-    if labels.windows(2).all(|pair| pair[0] == pair[1]) {
-        labels.truncate(1);
-    }
-    Some(labels)
+        .map(|&control| match bound {
+            Some(bound) => bound
+                .iter()
+                .filter(|(bound_to, _)| *bound_to == control)
+                .flat_map(|(_, keys)| keys)
+                .find_map(|&key| key_label(key)),
+            None => key_label(fallback_key(control)),
+        })
+        .collect()
 }
 
 /// The key cap: a rounded square, clockwise.
@@ -358,24 +376,14 @@ pub(crate) enum Refusal {
     NothingDrawn,
 }
 
-/// [`key_caps_for`] with the stand-in gamepad's own keys.
-#[cfg(test)]
-pub(crate) fn key_caps(
-    movie: &[u8],
-    glyph: &dyn Fn(char) -> Option<Glyph>,
-) -> Result<Vec<u8>, Refusal> {
-    key_caps_for(movie, &PadInputs::stock(), glyph)
-}
-
-/// `movie` with each known icon drawn as a key cap of the input `inputs`
-/// puts on its control, labelled with `glyph`'s outlines.
+/// `movie` with each known icon drawn as a key cap, labelled with `glyph`'s
+/// outlines.
 #[cfg_attr(
     not(any(windows, test)),
     expect(dead_code, reason = "only the Windows hook draws key caps")
 )]
-pub(crate) fn key_caps_for(
+pub(crate) fn key_caps(
     movie: &[u8],
-    inputs: &PadInputs,
     glyph: &dyn Fn(char) -> Option<Glyph>,
 ) -> Result<Vec<u8>, Refusal> {
     let movie = Movie::parse(movie).ok_or(Refusal::NotIconMovie)?;
@@ -419,7 +427,7 @@ pub(crate) fn key_caps_for(
     let mut glyphs: HashMap<char, Glyph> = HashMap::new();
     for character in icons
         .iter()
-        .filter_map(|(controls, _)| input_labels(controls, inputs))
+        .filter_map(|(controls, _)| input_labels(controls))
         .flatten()
         .flat_map(str::chars)
     {
@@ -443,7 +451,7 @@ pub(crate) fn key_caps_for(
         {
             continue;
         }
-        let Some(keys) = input_labels(controls, inputs) else {
+        let Some(keys) = input_labels(controls) else {
             continue;
         };
         let Some(label) = label(&keys, &glyphs).and_then(|label| gfx::shape(*front, BLACK, &label))
@@ -604,53 +612,21 @@ mod tests {
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
-    use victory_core::pad::{PadControl, PadInput, PadInputs, VK_BACK, VK_RETURN, fallback_key};
+    use victory_core::pad::{PadControl, VK_BACK, VK_RETURN, fallback_key};
     use victory_formats::gfx::{Contour, Edge, Point};
 
     use super::fixtures::{
         DEFINE_SHAPE_3, PLACE_OBJECT_3, SHOW_FRAME, icon_movie, known_icons, mask, parts, picture,
         place, tag,
     };
-    use super::{
-        Glyph, ICONS, Refusal, controls, icon_number, input_labels, key_caps, key_caps_for,
-        key_label, label,
-    };
+    use super::{Glyph, ICONS, Refusal, controls, icon_number, input_labels, key_caps, key_label, label};
 
     #[test]
     fn look_prompts_match_the_stock_controls() {
         use PadControl as C;
         let move_right_stick = [C::RightStickUp, C::RightStickLeft];
-        let stock = PadInputs::stock();
-        assert_eq!(
-            input_labels(&move_right_stick, &stock),
-            Some(vec!["I", "J"])
-        );
-        assert_eq!(input_labels(&[C::RightStick], &stock), Some(vec!["H"]));
-    }
-
-    #[test]
-    fn the_mouse_on_a_whole_stick_is_shown_once_and_a_control_without_input_not_at_all() {
-        use PadControl as C;
-        let right = [
-            C::RightStickUp,
-            C::RightStickLeft,
-            C::RightStickDown,
-            C::RightStickRight,
-        ];
-        let mut inputs = PadInputs::stock();
-        for control in right {
-            inputs.set(control, Some(PadInput::MouseMove));
-        }
-        inputs.set(C::A, Some(PadInput::Key(0xA0)));
-        inputs.set(C::LeftStick, None);
-
-        assert_eq!(input_labels(&right, &inputs), Some(vec!["Mouse"]));
-        assert_eq!(input_labels(&[C::A], &inputs), Some(vec!["Shift"]));
-        assert_eq!(input_labels(&[C::LeftStick], &inputs), None);
-        // Icon 16 is the left stick's press: without an input it keeps its
-        // picture.
-        let redrawn = key_caps_for(&icon_movie(&known_icons()), &inputs, &square).unwrap();
-        redrawn_only(&redrawn, |id| id / 100 != 16);
+        assert_eq!(input_labels(&move_right_stick), Some(vec!["I", "J"]));
+        assert_eq!(input_labels(&[C::RightStick]), Some(vec!["H"]));
     }
 
     /// A square half an em wide on the baseline, clockwise with y up.
@@ -997,6 +973,24 @@ mod tests {
         assert_eq!(key_label(0x1B), Some("Esc"));
         assert_eq!(key_label(b'Q'), Some("Q"));
         assert_eq!(key_label(0x70), None);
+    }
+
+    #[test]
+    fn bound_keys_name_each_control_by_its_first_key_with_a_label() {
+        use super::labels_for;
+        let bound = vec![
+            (PadControl::A, vec![0x0E, 0x10, 0x0D]),
+            (PadControl::RightTrigger, vec![0x01]),
+            (PadControl::X, vec![0x20]),
+            (PadControl::Y, vec![b'5']),
+        ];
+        assert_eq!(labels_for(Some(&bound), &[PadControl::A]), Some(vec!["Shift"]));
+        assert_eq!(labels_for(Some(&bound), &[PadControl::RightTrigger]), Some(vec!["LMB"]));
+        assert_eq!(labels_for(Some(&bound), &[PadControl::X, PadControl::Y]), Some(vec!["Space", "5"]));
+        // Not bound (the right stick is the mouse): the gamepad picture stays.
+        assert_eq!(labels_for(Some(&bound), &[PadControl::RightStickUp]), None);
+        // Without bindings, the stand-in pad's keys.
+        assert_eq!(labels_for(None, &[PadControl::A]), Some(vec!["\u{21B5}"]));
     }
 
     fn line(x: i32, y: i32) -> Edge {

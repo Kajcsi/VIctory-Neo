@@ -344,6 +344,8 @@ struct Live {
     generated_start: u64,
     prepare_start: u64,
     reported_presents: bool,
+    /// The generation rectangle (`VICTORY_FG_RECT`; the whole back buffer by default).
+    bars: super::fg_rect::Bars,
 }
 
 // SAFETY: FidelityFX contexts, used under the lock by one thread at a time.
@@ -549,6 +551,28 @@ pub(crate) fn swap_chain(
     } else {
         None
     };
+    if let Some(proxy) = super::fsr_present_factory(factory) {
+        if let Some(chain) = make_swap_chain(ffx, &proxy, queue, hwnd, desc, ml) {
+            tracing::info!("FSR 3 frame generation: the display swap chain was created through Streamline's DXGI factory");
+            return Some(chain);
+        }
+        tracing::warn!("FSR 3 frame generation: Streamline's DXGI factory was refused; retrying with the native factory");
+    }
+    let chain = make_swap_chain(ffx, factory, queue, hwnd, desc, ml);
+    if chain.is_none() {
+        tracing::warn!("FSR 3 frame generation: FidelityFX did not make the swap chain; made as before, frame generation off");
+    }
+    chain
+}
+
+fn make_swap_chain(
+    ffx: &Ffx,
+    factory: &IDXGIFactory2,
+    queue: &ID3D12CommandQueue,
+    hwnd: HWND,
+    desc: &DXGI_SWAP_CHAIN_DESC1,
+    ml: Option<MlProviders>,
+) -> Option<IDXGISwapChain3> {
     let mut made: *mut c_void = std::ptr::null_mut();
     let mut version = Version { header: Header::new(CREATE_SWAPCHAIN_VERSION_DX12), version: SWAPCHAIN_VERSION };
     let mut create = CreateSwapChainForHwnd {
@@ -568,8 +592,13 @@ pub(crate) fn swap_chain(
     let mut context: Box<Context> = Box::new(std::ptr::null_mut());
     // SAFETY: filled descriptions that live through the call.
     let code = unsafe { (ffx.create)(&mut *context, (&raw mut create).cast(), std::ptr::null()) };
-    if code != OK || made.is_null() {
-        tracing::warn!(code, "FSR 3 frame generation: FidelityFX did not make the swap chain; made as before, frame generation off");
+    if code != OK {
+        tracing::warn!(code, "FSR 3 frame generation: FidelityFX swap chain creation failed");
+        return None;
+    }
+    if made.is_null() {
+        // SAFETY: creation succeeded, so the context must be retired before retrying.
+        unsafe { (ffx.destroy)(&mut *context, std::ptr::null()) };
         return None;
     }
     // SAFETY: the swap chain FidelityFX made, with the reference it gave us.
@@ -577,6 +606,8 @@ pub(crate) fn swap_chain(
     let swap_chain = match swap_chain.cast::<IDXGISwapChain3>() {
         Ok(s) => s,
         Err(e) => {
+            // SAFETY: the context just created and an interpolation swap chain still held here.
+            unsafe { (ffx.destroy)(&mut *context, std::ptr::null()) };
             tracing::warn!(error = %e, "FSR 3 frame generation: the swap chain has no IDXGISwapChain3");
             return None;
         }
@@ -592,10 +623,17 @@ pub(crate) fn swap_chain(
         tracing::info!("FSR 4 frame generation: FidelityFX confirmed swap-chain provider 4.0.0");
     }
     camera::clear();
+    // Prevent DXGI's exclusive fullscreen Alt+Enter transition, which freezes
+    // FidelityFX's frame interpolation swap chain (same rule as Streamline).
+    // SAFETY: valid factory and HWND from swap chain creation.
+    unsafe {
+        let _ = factory.MakeWindowAssociation(hwnd, windows::Win32::Graphics::Dxgi::DXGI_MWA_NO_ALT_ENTER);
+    }
     *live() = Some(Live {
         swap_chain_context: context, swap_chain: swap_chain.as_raw(), framegen: None,
         frame_id: 0, refused: None, ml, missing_camera: Default::default(), reset_history: true,
         first_present_count: None, generated_start: 0, prepare_start: 0, reported_presents: false,
+        bars: super::fg_rect::Bars::new(),
     });
     ML_ACTIVE.store(ml.is_some(), Release);
     SWAP_CHAIN.store(true, Release);
@@ -624,6 +662,18 @@ pub(crate) fn resizing() {
     {
         tracing::info!("FSR 3 frame generation: its context goes with the swap chain's buffers");
     }
+}
+
+/// Shut down the diagnostic's FidelityFX contexts while the host still
+/// owns the interpolation swap chain and before Streamline shuts down.
+pub(crate) fn drop_swap_chain() {
+    let Some(ffx) = FFX.get() else { return };
+    let Some(mut live) = live().take() else { return };
+    retire(ffx, &mut live);
+    // SAFETY: all presents have settled, and frame generation has retired.
+    let code = unsafe { (ffx.destroy)(&mut *live.swap_chain_context, std::ptr::null()) };
+    tracing::info!(code, "FSR 3 frame generation: destroyed the diagnostic's swap chain context");
+    SWAP_CHAIN.store(false, Release);
 }
 
 /// The frame generation context goes: the swap chain is told to stop calling
@@ -745,7 +795,7 @@ pub(crate) fn before_present(
     }
     // The textures' states are those the submissions before this present
     // left: only the line of submissions orders the two.
-    let line = crate::queue::line_on();
+    let line = crate::queue::line_on() || super::CHECKING.load(Relaxed);
     if !line {
         once!(warn, "FSR 3 frame generation: the line of submissions did not start; frame generation stays off");
     }
@@ -753,7 +803,8 @@ pub(crate) fn before_present(
         once!(info, "FSR 3 frame generation: held off for a movie plane letterbox");
     }
     let wanted = super::framegen_wanted() != 0 && line && !video;
-    // Consume inputs even when toggled off so enabling cannot use an old frame.
+    // Take the newest inputs even while held off: leaving them queued would
+    // let the first present after the movie generate from stale movie frames.
     let mut fresh = super::fresh_inputs().filter(|_| wanted);
     if live.ml.is_some() {
         if let Some(inputs) = &fresh {
@@ -826,6 +877,10 @@ pub(crate) fn before_present(
         };
         let depth = Resource::texture(&inputs.depth.0, inputs.depth.1);
         let motion = Resource::texture(&inputs.motion.0, inputs.motion.1);
+        live.bars.before_prepare(list, &camera, size, (&inputs.depth.0, inputs.depth.1), (&inputs.motion.0, inputs.motion.1));
+        // SAFETY: live textures.
+        let (depth_desc, motion_desc) = unsafe { (inputs.depth.0.GetDesc(), inputs.motion.0.GetDesc()) };
+        live.bars.note(size, [depth_desc.Width as u32, depth_desc.Height], [motion_desc.Width as u32, motion_desc.Height]);
         let mut prepare = PrepareV2 {
             header: Header::new(DISPATCH_PREPARE_V2),
             frame_id,
@@ -858,6 +913,9 @@ pub(crate) fn before_present(
                 render = ?camera.render,
                 output = ?camera.output,
                 back_buffer = ?size,
+                depth_size = ?[depth_desc.Width as u32, depth_desc.Height],
+                motion_size = ?[motion_desc.Width as u32, motion_desc.Height],
+                generation_rect = ?live.bars.band(),
                 depth_state = format_args!("{:#x}", inputs.depth.1),
                 motion_state = format_args!("{:#x}", inputs.motion.1),
                 near = camera.near,
@@ -893,7 +951,10 @@ pub(crate) fn before_present(
         },
         flags: debug,
         only_present_generated: false,
-        generation_rect: Rect { left: 0, top: 0, width: size[0] as i32, height: size[1] as i32 },
+        generation_rect: {
+            let (top, bottom) = live.bars.band().unwrap_or((0, size[1]));
+            Rect { left: 0, top: top as i32, width: size[0] as i32, height: (bottom - top) as i32 }
+        },
         frame_id,
     };
     // SAFETY: our context and a filled description.
@@ -1164,9 +1225,10 @@ mod tests {
         super::super::Facts {
             adapter: "NVIDIA GeForce RTX 3080".into(),
             no_dlss: if dlss { None } else { Some(super::super::NoDlss::Card) },
-            files_missing: false,
+            no_dlss_fg: if dlss_fg_supported { None } else { Some(super::super::NoDlssFg::Card) },
             dlss_fg_asked: true,
             dlss_fg_supported,
+            mfg_loaded: false,
             fsr_asked: true,
             fsr_loaded,
             fsr_needs_dlss: !dlss,
@@ -1176,7 +1238,7 @@ mod tests {
     /// The start's notice: what runs and why, in lines the picture's box and font show.
     #[test]
     fn the_notice_says_what_the_card_does() {
-        use super::super::notice_of;
+        use super::super::{NoDlss, NoDlssFg, abi, dlssg_generated_frames, notice_of};
         let shown = |lines: &[String]| {
             for l in lines {
                 assert!(l.len() <= 52, "{l}");
@@ -1203,6 +1265,32 @@ mod tests {
                 && !rtx40_unavailable.contains("NOT ON THIS CARD"),
             "{rtx40_unavailable}"
         );
+        // RTX 40/50 with Windows HAGS disabled (Streamline code 4): blame HAGS, not the card.
+        let mut hags_off = facts(true, false, false, false);
+        hags_off.adapter = "NVIDIA GeForce RTX 4070 Ti".into();
+        hags_off.no_dlss_fg = Some(NoDlssFg::from_code(Some(abi::RESULT_OS_DISABLED_HWS)));
+        let hags_off = lines(hags_off, false, false);
+        assert!(hags_off.contains("HAGS") && hags_off.contains("DISPLAY > GRAPHICS") && !hags_off.contains("NOT ON THIS CARD"), "{hags_off}");
+        // Outdated NVIDIA driver (code 2): tell the user to update, not "not on this card".
+        let mut old_drv = facts(true, false, false, false);
+        old_drv.adapter = "NVIDIA GeForce RTX 5070 Ti".into();
+        old_drv.no_dlss_fg = Some(NoDlssFg::from_code(Some(abi::RESULT_DRIVER_OUT_OF_DATE)));
+        let old_drv = lines(old_drv, false, false);
+        assert!(old_drv.contains("DRIVER IS OUT OF DATE") && !old_drv.contains("NOT ON THIS CARD"), "{old_drv}");
+        // Outdated Windows version (code 3): say OS is out of date.
+        let mut old_os = facts(true, false, false, false);
+        old_os.no_dlss_fg = Some(NoDlssFg::from_code(Some(abi::RESULT_OS_OUT_OF_DATE)));
+        let old_os = lines(old_os, false, false);
+        assert!(old_os.contains("WINDOWS VERSION IS OUT OF DATE") && !old_os.contains("NOT ON THIS CARD"), "{old_os}");
+        // Missing submission line or unexpected Streamline error: do not blame the card.
+        let mut no_line = facts(true, false, false, false);
+        no_line.no_dlss_fg = Some(NoDlssFg::NeedsSubmissionLine);
+        let no_line = lines(no_line, false, false);
+        assert!(no_line.contains("VICTORY_THIN=1") && !no_line.contains("NOT ON THIS CARD"), "{no_line}");
+        let mut other_err = facts(true, false, false, false);
+        other_err.no_dlss_fg = Some(NoDlssFg::from_code(Some(31)));
+        let other_err = lines(other_err, false, false);
+        assert!(other_err.contains("SEE THE LOG") && !other_err.contains("NOT ON THIS CARD"), "{other_err}");
         // RTX 20/30 with DLSS frame generation running: a mod unlocked it (MFG Unlocker).
         let unlocked = lines(facts(true, true, true, false), true, false);
         assert!(unlocked.contains("UNLOCKED BY A MOD") && !unlocked.contains("SUPPORTED HERE"), "{unlocked}");
@@ -1214,20 +1302,47 @@ mod tests {
             let amd = lines(facts(false, false, false, series_s), false, false);
             assert!(amd.contains("HAS NO DLSS") && amd.contains("NEEDS DLSS"), "{amd}");
         }
+        // DLSS refused due to outdated driver or OS: say so instead of blaming the card.
+        let mut dlss_old_drv = facts(false, false, false, false);
+        dlss_old_drv.no_dlss = Some(NoDlss::from_code(Some(abi::RESULT_DRIVER_OUT_OF_DATE)));
+        let dlss_old_drv = lines(dlss_old_drv, false, false);
+        assert!(dlss_old_drv.contains("DRIVER IS TOO OLD") && !dlss_old_drv.contains("HAS NO DLSS"), "{dlss_old_drv}");
+        let mut dlss_old_os = facts(false, false, false, false);
+        dlss_old_os.no_dlss = Some(NoDlss::from_code(Some(abi::RESULT_OS_OUT_OF_DATE)));
+        let dlss_old_os = lines(dlss_old_os, false, false);
+        assert!(dlss_old_os.contains("WINDOWS VERSION IS TOO OLD") && !dlss_old_os.contains("HAS NO DLSS"), "{dlss_old_os}");
         // A card with DLSS, only turned off: say so, not "this card".
         let mut off = facts(false, true, false, false);
-        off.no_dlss = Some(super::super::NoDlss::TurnedOff);
+        off.no_dlss = Some(NoDlss::TurnedOff);
         let off = lines(off, false, false);
         assert!(off.contains("DLSS UPSCALING IS OFF") && !off.contains("THIS CARD"), "{off}");
         let mut missing = facts(false, false, false, false);
-        missing.no_dlss = Some(super::super::NoDlss::FilesMissing);
-        missing.files_missing = true;
+        missing.no_dlss = Some(NoDlss::FilesMissing);
+        missing.no_dlss_fg = Some(NoDlssFg::FilesMissing);
         let missing = lines(missing, false, false);
         assert!(missing.contains("FILES NOT FOUND") && !missing.contains("THIS CARD"), "{missing}");
         // Nothing asked: nothing said.
         let mut quiet = facts(true, true, true, false);
         (quiet.dlss_fg_asked, quiet.fsr_asked) = (false, false);
         assert!(notice_of(&quiet, false, false).is_empty());
+
+        // DLSS-G frame count selection: turning off always sends 1 (even with 3x-6x selected
+        // on an RTX 40), and turning on clamps 3x-6x to the card's reported max.
+        for wanted in [0, 2, 3, 4, 5, 6] {
+            let mut queried = false;
+            let got = dlssg_generated_frames(false, wanted, || {
+                queried = true;
+                1
+            });
+            assert_eq!(got, (1, None), "off with wanted={wanted}");
+            assert!(!queried, "turning off must not query get_state");
+        }
+        assert_eq!(dlssg_generated_frames(true, 2, || panic!("2x does not need get_state")), (1, None));
+        assert_eq!(dlssg_generated_frames(true, 4, || 1), (1, Some(3)));
+        assert_eq!(dlssg_generated_frames(true, 6, || 1), (1, Some(5)));
+        assert_eq!(dlssg_generated_frames(true, 4, || 3), (3, None));
+        assert_eq!(dlssg_generated_frames(true, 6, || 3), (3, Some(5)));
+        assert_eq!(dlssg_generated_frames(true, 3, || 0), (1, Some(2)));
     }
 
     #[test]

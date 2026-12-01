@@ -148,6 +148,7 @@ fn folded(native: &NativeProgram) -> HostShader {
     let lowered = lowered.expect("lower");
     assert_ne!(lowered.wave_size, Some(64), "a folded program needs no 64-lane waves");
     let shader = HostShader {
+        ray_queries: Default::default(),
         stage: HwStage::Cs,
         dxil: lowered.dxil,
         user_data: lowered.user_data,
@@ -598,6 +599,7 @@ fn two_dimensional_groups_of_several_host_waves_give_every_console_thread_once()
     lower::TEST_HOST_WAVE.set(was);
     let lowered = lowered.expect("lower");
     let shader = HostShader {
+        ray_queries: Default::default(),
         stage: HwStage::Cs,
         dxil: lowered.dxil,
         user_data: lowered.user_data,
@@ -664,6 +666,7 @@ fn a_barrier_inside_a_branch_on_exec_still_waits_for_the_group() {
     lower::TEST_HOST_WAVE.set(was);
     let lowered = lowered.expect("lower");
     let shader = HostShader {
+        ray_queries: Default::default(),
         stage: HwStage::Cs,
         dxil: lowered.dxil,
         user_data: lowered.user_data,
@@ -1073,6 +1076,100 @@ fn a_folded_program_using_all_32_kib_of_lds_fits_without_the_wave_counter() {
     check(&out, 128, 2, |t, j| if j == 0 { t as u32 % 64 } else { 127 - t as u32 }, &["console lane", "LDS of thread 127 - t"]);
 }
 
+#[test]
+fn fits_host_regs_respects_255_register_ceiling() {
+    assert!(crate::fold::fits_host_regs(0));
+    assert!(crate::fold::fits_host_regs(82));
+    assert!(crate::fold::fits_host_regs(126));
+    assert!(!crate::fold::fits_host_regs(127));
+    assert!(!crate::fold::fits_host_regs(129));
+}
+
+#[test]
+fn emit_strict_prefers_exact_wave32_over_fold_and_defers_over_255_vgpr_fold() {
+    let translate_strict = |native: &NativeProgram| -> HostShader {
+        let c = crate::dxbc::Container { digest: [0; 16], version: (0, 0), parts: Vec::new() };
+        let p = crate::spill::build(native).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let io = io::raise(&p, native).expect("io::raise");
+        let was = lower::TEST_HOST_WAVE.replace(Some(32));
+        let shader = super::emit_strict(&c, native, &p, &st, &io, &res);
+        lower::TEST_HOST_WAVE.set(was);
+        shader.expect("emit_strict")
+    };
+
+    // Stuck on initial pass due to an early-out before a uniform first-lane read,
+    // but lowers cleanly and exactly via `without early-outs` without folding.
+    let mut exact_code = Code::default();
+    exact_code.vop2("v_lshlrev_b32", 5, int(2), 0);
+    exact_code.vopc("v_cmpx_gt_u32", int(32), 0);
+    exact_code.branch("s_cbranch_execz", "end");
+    exact_code.a.vop1("v_readfirstlane_b32", 12, vgpr(0));
+    exact_code.a.vop1("v_mov_b32", 1, sgpr(12));
+    exact_code.store(1, 5, 0);
+    exact_code.label("end");
+    let exact_native = native(&exact_code.words(), 64, 0);
+    let exact_shader = translate_strict(&exact_native);
+    let exact_folded = folded_as_translated(&exact_native);
+    assert_ne!(
+        exact_shader.dxil, exact_folded.dxil,
+        "exact non-folded Wave32 path should take precedence over folding"
+    );
+
+    // Program in a 128-thread group reading a 64-lane ballot inside a divergent
+    // loop: cannot take any exact non-folded Wave32 form, so it folds when within
+    // 255 host regs and defers past APPROXIMATE when > 126 VGPRs.
+    let mut approx_code = Code::default();
+    approx_code.vop2("v_lshlrev_b32", 5, int(2), 0);
+    approx_code.a.vop1("v_mov_b32", 2, vgpr(0));
+    approx_code.label("loop");
+    approx_code.a.vop3("v_cmp_lt_u32", 12, 0, &[vgpr(2), int(20)]);
+    approx_code.a.vop1("v_mov_b32", 1, sgpr(13));
+    approx_code.vop2("v_sub_nc_u32", 2, int(1), 2);
+    approx_code.vopc("v_cmpx_gt_u32", int(0), 2);
+    approx_code.branch("s_cbranch_execnz", "loop");
+    approx_code.store(1, 5, 0);
+    let approx_words = approx_code.words();
+    let small_native = native(&approx_words, 128, 0);
+    let small_shader = translate_strict(&small_native);
+    let small_folded = folded_as_translated(&small_native);
+    assert_eq!(
+        small_shader.dxil, small_folded.dxil,
+        "approximate-only program within 255 host regs should still fold"
+    );
+
+    // With folding on (`VICTORY_WAVE_FOLDED=1`) a program whose folded form exceeds 255
+    // host regs is not folded ahead of local waves. With it off (the default), every
+    // program is folded before the wave-wide forms, big ones too: those forms made
+    // foliage flicker (v2026.11.29.03).
+    if crate::fold::enabled() {
+        let mut big_native = native(&approx_words, 128, 0);
+        big_native.vgprs = 129;
+        let big_shader = translate_strict(&big_native);
+        assert_ne!(
+            big_shader.dxil, small_folded.dxil,
+            "program whose folded form exceeds 255 host regs should not eagerly fold ahead of local waves"
+        );
+    }
+}
+
+/// The loop of [`super::folded_join_tests::first_lane_loop`] on the host: the header's EXEC
+/// join takes a join of EXEC over the back edge, and the first lane's count must reach s2
+/// (s3 above s0 keeps that lane in every iteration). With s1 at most 32 no lane of the upper
+/// half ever runs: read as zero there, the lower half's EXEC dword sends the first-lane read
+/// to the upper half's counters, which stay 0, and the loop runs to its limit without a store.
+#[test]
+fn a_folded_first_lane_loop_counts_through_a_mask_join_on_its_back_edge() {
+    let native = super::folded_join_tests::first_lane_loop();
+    for shader in [folded(&native), folded_as_translated(&native)] {
+        for constants in [[0, 16, 4, 8], [0, 32, 7, 16], [8, 32, 6, 20], [32, 64, 4, 48], [0, 64, 5, 64]] {
+            let Some(out) = run(&shader, &constants, 64) else { return };
+            check(&out, 64, 1, |_, _| constants[2], &["first active lane's count"]);
+        }
+    }
+}
+
 /// `v1..v4` = t + 1..4, `s12` = 1, `s13` = 2.
 fn first_four() -> Code {
     let mut c = Code::default();
@@ -1183,38 +1280,6 @@ fn a_join_of_masks_only_a_late_ballot_reads_has_its_values() {
     c.label("b"); // s12: a number or a mask's dword
     check_translated(c, &[[40, 0, 0], [40, 7, 0], [3, 7, 0], [0, 7, 9]], |&[s0, s1, s2], t| {
         let n = if s1 == 7 { s0 } else { 25 };
-        let mask = (0..32).filter(|&l| l < n).fold(0u32, |m, l| m | 1 << l);
-        let (s12, v4) = if s2 == 9 { (1, 0) } else { (mask & 0x5A5A_FFFF, 1) };
-        [t + 1, t + 2, t.min(32), t + 4 + v4, s12, 2]
-    });
-}
-
-/// A lane-mask join only a late ballot reads takes a mask a scalar test chose, and that test is
-/// a join nothing else reads: it has its values too, not a zero where a path brings a mask
-/// operation's SCC.
-#[test]
-fn a_test_only_a_late_mask_join_reads_has_its_values() {
-    let mut c = first_four();
-    c.a.vop3("v_mbcnt_lo_u32_b32", 3, 0, &[int(-1), int(0)]);
-    c.vopc("v_cmp_gt_u32", sgpr(0), 0);
-    c.a.vop3("v_cmp_gt_u32", 22, 0, &[int(25), vgpr(0)]);
-    c.a.sopc("s_cmp_eq_u32", sgpr(1), int(7));
-    c.branch("s_cbranch_scc1", "a");
-    c.a.sop2("s_and_b64", 24, sgpr(VCC), sgpr(22));
-    c.label("a"); // SCC: the test, or "some lane has the bit"
-    c.a.sop2("s_cselect_b64", 20, sgpr(VCC), sgpr(22));
-    c.a.sopc("s_cmp_eq_u32", sgpr(3), int(5));
-    c.branch("s_cbranch_scc1", "m");
-    c.a.sop1("s_mov_b64", 20, sgpr(22));
-    c.label("m"); // s20: a join of masks
-    c.a.sopc("s_cmp_eq_u32", sgpr(2), int(9));
-    c.branch("s_cbranch_scc1", "b");
-    c.a.sop2("s_and_b32", 12, Src::Lit(0x5A5A_FFFF), sgpr(20));
-    c.vop2("v_add_nc_u32", 4, int(1), 4);
-    c.label("b"); // s12: a number or a mask's dword
-    let sets = [[10, 0, 0, 5], [0, 0, 0, 5], [40, 7, 0, 5], [0, 7, 0, 5], [10, 0, 0, 1], [10, 0, 9, 5]];
-    check_translated(c, &sets, |&[s0, s1, s2, s3], t| {
-        let n = if s3 == 5 && (s1 == 7 || s0 > 0) { s0 } else { 25 };
         let mask = (0..32).filter(|&l| l < n).fold(0u32, |m, l| m | 1 << l);
         let (s12, v4) = if s2 == 9 { (1, 0) } else { (mask & 0x5A5A_FFFF, 1) };
         [t + 1, t + 2, t.min(32), t + 4 + v4, s12, 2]
@@ -1360,4 +1425,36 @@ fn code_ending_in_the_folds_magic_is_no_folded_program() {
         assert!(r.is_ok(), "base {base:#x}: a panic");
         n.code = code;
     }
+}
+
+/// A lane-mask join only a late ballot reads takes a mask a scalar test chose, and that test is
+/// a join nothing else reads: it has its values too, not a zero where a path brings a mask
+/// operation's SCC.
+#[test]
+fn a_test_only_a_late_mask_join_reads_has_its_values() {
+    let mut c = first_four();
+    c.a.vop3("v_mbcnt_lo_u32_b32", 3, 0, &[int(-1), int(0)]);
+    c.vopc("v_cmp_gt_u32", sgpr(0), 0);
+    c.a.vop3("v_cmp_gt_u32", 22, 0, &[int(25), vgpr(0)]);
+    c.a.sopc("s_cmp_eq_u32", sgpr(1), int(7));
+    c.branch("s_cbranch_scc1", "a");
+    c.a.sop2("s_and_b64", 24, sgpr(VCC), sgpr(22));
+    c.label("a"); // SCC: the test, or "some lane has the bit"
+    c.a.sop2("s_cselect_b64", 20, sgpr(VCC), sgpr(22));
+    c.a.sopc("s_cmp_eq_u32", sgpr(3), int(5));
+    c.branch("s_cbranch_scc1", "m");
+    c.a.sop1("s_mov_b64", 20, sgpr(22));
+    c.label("m"); // s20: a join of masks
+    c.a.sopc("s_cmp_eq_u32", sgpr(2), int(9));
+    c.branch("s_cbranch_scc1", "b");
+    c.a.sop2("s_and_b32", 12, Src::Lit(0x5A5A_FFFF), sgpr(20));
+    c.vop2("v_add_nc_u32", 4, int(1), 4);
+    c.label("b"); // s12: a number or a mask's dword
+    let sets = [[10, 0, 0, 5], [0, 0, 0, 5], [40, 7, 0, 5], [0, 7, 0, 5], [10, 0, 0, 1], [10, 0, 9, 5]];
+    check_translated(c, &sets, |&[s0, s1, s2, s3], t| {
+        let n = if s3 == 5 && (s1 == 7 || s0 > 0) { s0 } else { 25 };
+        let mask = (0..32).filter(|&l| l < n).fold(0u32, |m, l| m | 1 << l);
+        let (s12, v4) = if s2 == 9 { (1, 0) } else { (mask & 0x5A5A_FFFF, 1) };
+        [t + 1, t + 2, t.min(32), t + 4 + v4, s12, 2]
+    });
 }

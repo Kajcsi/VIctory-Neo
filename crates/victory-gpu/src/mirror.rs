@@ -1,4 +1,4 @@
-//! Mirrors without the title's rays: light for the mirror's view (VIctory-Neo).
+//! Mirrors without the title's rays: light for the mirror's view.
 //!
 //! The title draws what a mirror shows as a second view of its own: the
 //! scene again from behind the glass (programs `*MirrorReflection*`), into
@@ -11,7 +11,7 @@
 //! The lighting takes its indirect light from the probes the title's rays
 //! fill. Without the rays the view has the sun's direct light alone, and a
 //! room is black in it (first house, the bathroom: the lit image held a small
-//! sunlit patch and nothing else; runs mg1, mf1).
+//! sunlit patch and nothing else).
 //!
 //! Here, right before the sky's draw, a pass of ours adds to the lit image
 //! the light around times each texel's own colour. The light around is what
@@ -261,7 +261,7 @@ impl Pass {
 /// nothing was recorded.
 pub(crate) fn light(list: &HostList, lit: This, colour: This, rect: RECT) -> bool {
     let multiple = level();
-    if multiple == 0.0 || crate::pipeline::builder_runs() {
+    if multiple == 0.0 || crate::pipeline::rays_found() {
         return false;
     }
     let Some((cells, points, share, constant)) = crate::ambient::around() else {

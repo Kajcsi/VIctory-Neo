@@ -18,6 +18,12 @@ change in the game, and keeps what holds.
 
 ## Where it stands (30 November 2026)
 
+> **This branch (`work/upstream-merge-2026-11-30`) is not `main`.** It is Neo's main with upstream's main of
+> 30 November merged in ([the change list](docs/neo-changes.md), item 32): upstream's fixes of two days, the rule
+> of its shader optimizer that tears the hair left out. In the prologue's cell on the test PC it makes 30.6 frames a
+> second where the numbers on this page, which are `main`'s, say 33; why is not found yet. Keyboard and mouse are
+> upstream's here (F9 and F8 where `main` has F5 and F6).
+
 | | |
 |---|---|
 | **Runs** | The boot screens, the account picker, the opening cutscene and the prologue's cell, in order; the first house and its deck from a save. Further play is the work of the projects this is built on (to the first boat mission) and is not measured here yet. |
@@ -172,7 +178,7 @@ Other ways to run it (every option and its values: [launch options](#launch-opti
 | `victory.exe play <exe> --series-s --fps 30` | the title's own frame rate |
 | `victory.exe play <exe> --res 1440 --dlss performance --smooth` | even frames: the rate follows what the scene holds |
 | `victory.exe play <exe> --series-s --keep-memory` | the game's untouched memory is left with it (handing it back to Windows is the default) |
-| `victory.exe play <exe> --series-s --set VICTORY_MOUSE_CAPTURE=1 --set VICTORY_PAD_KEYS=pc` | keyboard and mouse (below) |
+| `victory.exe play <exe> --series-s --native-mouse --keys pc` | keyboard and mouse (below) |
 | `victory.exe play <exe> --series-s --set VICTORY_X=1` | add or override a switch |
 | `scripts\play-foxhound.ps1 -Exe <exe> -SeriesS` | the same from PowerShell, with a log file |
 
@@ -232,7 +238,7 @@ Series S profile and `--fsr performance` 37.2 on Series X.
 On the Series S profile a scene as large as the picture (`--dlss dlaa`,
 `--fsr native`, F1's 1920x1080 row) stops the title at its start: five of
 five starts here, with either upscaler. The launcher uses `quality` there
-and says so (`--set VICTORY_S_FULL_SCENE=1` if you want it tried as asked).
+and says so.
 
 **Which upscaler goes with which frame generation.** One upscaler makes the
 picture (DLSS or FSR, never both), and frame generation is chosen apart from
@@ -282,25 +288,37 @@ title takes its camera from a controller's right stick alone; this puts the
 mouse's raw counts into the camera instead, so there is no cap on how fast
 you turn, no dead zone and none of Windows' pointer acceleration, and the
 sensitivity drops by itself while aiming down sights. `[` and `]` change the
-sensitivity while you play (`VICTORY_MOUSE_SENS`, 0.0015, keeps one), F5
-lets go of the mouse and takes it again (it is let go by itself in pause,
-on the map, in shops and in F1), the weapon wheel is picked with the mouse
-and stepped with the scroll wheel, and in the driver's seat W and S are
-throttle and brake, Left Shift and Left Ctrl tip the vehicle and F6 turns
-the camera's own re-centring on and off. Also `VICTORY_MOUSE_INVERT_Y=1`.
-It hooks the title's build 1.0.2.1 and is off unless asked for. Played by
-hand on an RTX 3090 Ti on 29 November.
+sensitivity while you play, 15 % a press (`VICTORY_MOUSE_SENS`, 0.0015, keeps
+one), **F9** lets go of the mouse and takes it again (it is let go by itself
+in pause, on the map, in shops and in F1; a click takes it back without
+firing), and **F8** turns the vehicle camera's own re-centring on and off.
+The weapon wheel is picked with the mouse and stepped with the scroll wheel;
+on the map the left button drags and the wheel zooms; in the game's menus
+the mouse picks a row, the left button is A and the right one B
+(`VICTORY_MENU_MOUSE=0`: none of the map and menu part). In the driver's
+seat W and S are throttle and brake, A and D steer, Left Shift and Left
+Ctrl tip a bike or boat. Also `VICTORY_MOUSE_INVERT_Y=1`. It hooks the
+title's build 1.0.2.1 and is off unless asked for.
+
+Since 30 November this is upstream's mouse and keyboard
+(trustno1-coder/VIctory-NVIDIA; the mode came there from
+ItsMK1/VIctory-MnK-patches), which took the place of Neo's own in the merge:
+the same aiming, with the map and menu parts new, **F9 where Neo had F5 and
+F8 where it had F6**. Walked and turned here by the test's own keys and
+mouse moves on the merged build; the map and the menus have not been played
+here yet.
 
 **The game's prompts show your keys.** With a key layout or native mouse
 aiming on, the button pictures in the game's prompts are drawn as the keys
-and mouse buttons that press them in your layout (Shift, Space, F, LMB,
-RMB, Tab, the mouse for the camera). A start with a controller alone shows
-the Xbox buttons as before, with nothing of the title changed;
-`VICTORY_PROMPTS=gamepad` keeps them in any case, `VICTORY_PROMPTS=keys`
-forces the keys. Prompts that animate (hold to do) keep their own pictures.
+and mouse buttons that press them (Shift, Space, F, LMB, RMB, Tab, the
+mouse for the camera). A start with a controller alone shows the Xbox
+buttons as before, with nothing of the title changed. A layout that moves
+keys (`--keys pc,G=Y`) shows the Xbox buttons too unless the mouse aims
+natively, because the pictures are of the stock keys. Prompts that animate
+(hold to do) keep their own pictures.
 
-**`--keys pc` (`VICTORY_PAD_KEYS=pc`)** gives the keyboard this layout (the names are
-the Xbox buttons; what each does is the game's choice):
+**`--keys pc`** gives the keyboard this layout (the names are the Xbox
+buttons; what each does is the game's choice):
 
 | Key | Button | Key | Button |
 |---|---|---|---|
@@ -308,11 +326,15 @@ the Xbox buttons; what each does is the game's choice):
 | Space | X | F | Y |
 | R | B | Tab | LB |
 | Q or E | RB | Left Ctrl | left stick's press |
-| C or H | right stick's press | V | View |
+| C, H or the middle button | right stick's press | V | View |
 | Enter | A | Backspace | B |
 | Esc | Menu | arrows | D-pad |
 
-`--keys pc,G=Y,Space=A` changes single keys.
+It is upstream's `bindings.ini` with E, C and H added, written each start
+to `bindings-keys.ini` beside your settings, so the keys are where they were
+before the merge. `--keys pc,G=Y,Space=A` changes single keys: each named key
+becomes that button's and no other's. Your own `bindings.ini` (F1, KEY
+BINDINGS, or by hand) is used when no `--keys` is given.
 
 Without native aiming the mouse can still be the right stick
 (`--set VICTORY_MOUSE_CAPTURE=1`, or F1, MOUSE CAPTURE): it turns the camera
@@ -583,8 +605,9 @@ people's:
   eight threads, work done on the card instead of waited for, the light
   estimate, fewer stalls.
 - **[trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)**:
-  the tree this one is taken from (its `main` of 2026-11-29, `f9dfb76f`,
-  merged in whole): the launcher
+  the tree this one is taken from (its `main` of 2026-11-30, `e1251c31`,
+  merged in whole but for one rule of its shader optimizer, which tears
+  the hair: [the change list](docs/neo-changes.md), item 31): the launcher
   built into the program, the F1 menu, the stats panel, DLSS and frame
   generation, and the pull requests of its contributors.
 - **Ahyildiz** ([#818](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/818):
@@ -650,7 +673,7 @@ people's:
   frame generation on AMD's own upscaler on a Radeon RX 7600 (it names DexNom
   and beloooo for its part): the reason `--fsr` was tried here.
 - And everyone those name: avatarmanz, DexNom, Belobug, Vice-Tay and more.
-  Their READMEs are kept here: [VIctory on NVIDIA](docs/README-nvidia.md),
+  Their READMEs are kept here: [VIctory on NVIDIA](docs/README-upstream.md),
   [foxhound](docs/README-foxhound.md), [fxceless](docs/README-fxceless.md),
   with what each found in [docs/findings.md](docs/findings.md).
 

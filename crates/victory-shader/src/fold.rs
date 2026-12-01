@@ -51,13 +51,58 @@ const EXEC_HI: u8 = 127;
 const SCC: u8 = 253;
 /// VGPRs past the twins the rewrite uses itself.
 const TEMP_VGPRS: u16 = 2;
+const HOST_MAX_REGS: u16 = 255;
 
-/// Whether console wave64 compute programs that a 32-lane host cannot run in
-/// another exact form are folded: on unless `VICTORY_WAVE_FOLDED=0`. Part of
-/// the translation: the shader cache keys on it.
+pub(crate) fn fits_host_regs(console_vgprs: u16) -> bool {
+    2 * u32::from(console_vgprs) + u32::from(TEMP_VGPRS) <= u32::from(HOST_MAX_REGS)
+}
+
+/// When a console wave64 compute program that needs its 64 lanes is folded on a 32-lane
+/// host (`VICTORY_WAVE_FOLDED`). Part of the translation: the shader cache keys on it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum When {
+    /// Before any other form (unset, or `1`): the folded program is exact, and in the game's
+    /// prologue cell the forms tried before it otherwise ("without early-outs", "without
+    /// skips", each half-wave on its own) left the hair torn into strands across the screen
+    /// with the card at 99 % (RTX 3090 Ti, 24 frames a second where this order makes 34).
+    First,
+    /// After the other exact 32-lane forms, and before the wave-wide ones where the folded
+    /// program fits a host thread's 255 registers (`after`).
+    After,
+    /// Only where the next form would cost group barriers, be approximate, or be none
+    /// (`last`): folded programs cost card time, on some cards a great deal.
+    Last,
+    /// Never (`0`).
+    Never,
+}
+
+fn when() -> When {
+    static WHEN: std::sync::OnceLock<When> = std::sync::OnceLock::new();
+    *WHEN.get_or_init(|| match std::env::var("VICTORY_WAVE_FOLDED").as_deref() {
+        Ok("0") => When::Never,
+        Ok("after") => When::After,
+        Ok("last") => When::Last,
+        _ => When::First,
+    })
+}
+
+/// Whether a console wave64 compute program that needs its 64 lanes is folded before any
+/// other form is tried: the default (`VICTORY_WAVE_FOLDED` unset or `1`).
+pub fn first() -> bool {
+    when() == When::First
+}
+
+/// Whether such a program is folded after the other exact forms have been tried
+/// (`VICTORY_WAVE_FOLDED=after`).
 pub fn enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_FOLDED").is_none_or(|v| v != "0"))
+    when() == When::After
+}
+
+/// Whether such a program is folded only where its next form would be one that costs group
+/// barriers (deep skips, wave-wide branches), an approximate one, or none
+/// (`VICTORY_WAVE_FOLDED=last`).
+pub fn last_resort() -> bool {
+    when() == When::Last
 }
 
 /// Which console half a copy of a vector instruction runs for.

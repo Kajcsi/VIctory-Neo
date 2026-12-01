@@ -1,9 +1,8 @@
 //! The keyboard's stand-in gamepad: which key drives each gamepad control.
 //!
 //! Input reads the keys through it, and anything that shows a control to
-//! the player names the key from it, so both agree. [`PadInputs`] says what
-//! a running layout puts on each control, for the prompts. It knows nothing
-//! of readings or devices.
+//! the player names the key from it, so both agree. It knows nothing of
+//! readings or devices.
 
 /// The Windows virtual key of Backspace.
 pub const VK_BACK: u8 = 0x08;
@@ -98,62 +97,9 @@ pub const fn fallback_key(control: PadControl) -> u8 {
     }
 }
 
-/// How many controls a gamepad has.
-pub const CONTROLS: usize = PadControl::ALL.len();
-
-/// What drives a control of the stand-in gamepad, for a prompt to show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PadInput {
-    /// A key, by its Windows virtual key.
-    Key(u8),
-    /// The mouse's left button.
-    MouseLeft,
-    /// The mouse's right button.
-    MouseRight,
-    /// The mouse's middle button.
-    MouseMiddle,
-    /// Moving the mouse.
-    MouseMove,
-}
-
-/// The input shown for each control; `None` where nothing drives it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PadInputs([Option<PadInput>; CONTROLS]);
-
-impl PadInputs {
-    /// No control driven by anything.
-    #[must_use]
-    pub const fn none() -> Self {
-        Self([None; CONTROLS])
-    }
-
-    /// The stand-in gamepad's own keys ([`fallback_key`]).
-    #[must_use]
-    pub fn stock() -> Self {
-        let mut inputs = Self::none();
-        for &control in PadControl::ALL {
-            inputs.set(control, Some(PadInput::Key(fallback_key(control))));
-        }
-        inputs
-    }
-
-    /// What drives `control`.
-    #[must_use]
-    pub fn get(&self, control: PadControl) -> Option<PadInput> {
-        self.0.get(control as usize).copied().flatten()
-    }
-
-    /// Makes `input` what drives `control`.
-    pub fn set(&mut self, control: PadControl, input: Option<PadInput>) {
-        if let Some(slot) = self.0.get_mut(control as usize) {
-            *slot = input;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{PadControl, PadInput, PadInputs, fallback_key};
+    use super::{PadControl, fallback_key};
 
     #[test]
     fn every_control_has_a_key_of_its_own() {
@@ -162,20 +108,5 @@ mod tests {
         keys.dedup();
 
         assert_eq!(keys.len(), 24);
-    }
-
-    #[test]
-    fn each_control_has_a_slot_of_its_own() {
-        let mut inputs = PadInputs::none();
-        for (at, &control) in (0u8..).zip(PadControl::ALL) {
-            inputs.set(control, Some(PadInput::Key(at)));
-        }
-        for (at, &control) in (0u8..).zip(PadControl::ALL) {
-            assert_eq!(inputs.get(control), Some(PadInput::Key(at)), "{control:?}");
-        }
-        assert_eq!(
-            PadInputs::stock().get(PadControl::A),
-            Some(PadInput::Key(fallback_key(PadControl::A)))
-        );
     }
 }
