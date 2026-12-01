@@ -51,6 +51,14 @@ the owner of the real thing measured, it says so.
   commit held (the PC's room for it never went under 12.9 GB). What ended
   its runs then is the point above, not commit.
   "System managed size" works if the disk has the room for it to grow.
+  A PC of 32 GB is not safe by its RAM alone: one with a page file of under
+  10 GB (a commit limit of 42 GB) stood still as the world loaded and
+  closed, three runs of three, each with 313 to 980 MB of commit left and
+  8.1 to 9.5 GB of RAM free (issue 38; the figures are the log's own
+  pressure lines). The hand-back cannot help there: it gives back RAM, and
+  commit stays. From 1 December the start says so, on the console and in
+  the log (`memory` ... "Windows can give the game N GB more"), when less
+  commit is left than 32 GB on the Series S profile or 40 GB on Series X.
 - **Disk.** The display driver keeps what it compiled for this title in its
   own cache: about 41 GB of 57 GB in NVIDIA's `DXCache` folder on the test PC
   after a preload.
@@ -136,6 +144,50 @@ Switches: `VICTORY_LOW_MEMORY=0` (points 1 to 3 off; `--keep-memory`),
 `VICTORY_TRIM=0` (no hand-back at all), `VICTORY_TRIM_MB=<n>` (the line of free
 memory) and `VICTORY_TRIM_SET_MB=<n>` or `auto` (the size); the last two are an
 ask of their own with the rest off.
+
+### Measured in real play on a PC of 32 GB (futurepro62, issue 39)
+
+The hand-back ported to another tree (trustno1-coder/VIctory-NVIDIA's line)
+and measured there by futurepro62, whose tables these are, quoted with
+leave: an RTX 5070 Ti 16 GB, a Ryzen 7 9800X3D, 31 GB of RAM, Series X at
+3840x2160 from a 1920x1080 scene, DLSS frame generation 4x. Twelve
+hand-backs in a mission of 34 minutes:
+
+| Time | Why | Working set | Free afterwards | Took |
+|---|---|---|---|---|
+| 0:01 | 2,336 MB free | 19,688 → 2,448 MB | 4,035 MB | 2.1 s |
+| 0:08 | 3,078 MB free | 14,510 → 2,534 MB | 4,304 MB | 1.9 s |
+| 0:10–0:31 | over 12,743 MB held (8 times) | 13,096–15,814 → 1,724–3,062 MB | 4,968–7,606 MB | 1.8–2.0 s |
+| 0:22, 0:27 | 3,044 and 2,527 MB free | 17,812 → 2,948 and 15,061 → 3,369 MB | 4,163 and 3,939 MB | 1.9 and 1.7 s |
+
+Against the same build's earlier sessions on that PC without the hand-back
+(and with a minimum working set of 14 GB pinned, which had to go for the
+hand-back to act):
+
+| | 14-min free drive | 33-min mission | 34-min mission, hand-back |
+|---|---|---|---|
+| Real fps (game frames, before frame generation) | 17.7 | 17.3 | **19.1** |
+| Seconds averaging 20 fps or more | 31 % | 25 % | **49 %** |
+| Frames over 100 ms | 52 a min | 42 a min | **36 a min** |
+| Free RAM, median / lowest | 3.7 / 2.0 GB | 4.2 / 2.0 GB | **5.0 / 2.6 GB** |
+| Game working set, median | 20.1 GB | 18.2 GB | **11.7 GB** |
+| Private bytes, peak | 31.7 GB | 33.2 GB | 34.6 GB |
+| Page file in use, peak | 2,052 MB | 2,546 MB | 2,152 MB |
+
+Their own cautions: one session with the hand-back, the comparison sessions
+were other content, and a switch that can lift the frame rate by itself was
+new in that run, so the frame rate's gain is not all the hand-back's; the
+working set and the free memory are. Commit did not move (private bytes
+peaked as before), as here. The price is in point 1 above: 52 frames over
+100 ms a minute in the ten seconds around a hand-back against 35 elsewhere.
+
+On the size line (two fifths of the PC, 12,743 MB there), from their two
+shorter sessions of 1 December: with the line out of the way
+(`VICTORY_TRIM_SET_MB=24000`, or 18,000) there was one hand-back, for
+shortage, where there had been a dozen, free memory stayed above the
+shortage line (lowest 2.3 and 3.3 GB), and the working set's median was
+14.6 GB against 11.8. A longer run on the same route is theirs to come; the
+default is not changed on four and fourteen minutes.
 
 ## What the log says about it
 

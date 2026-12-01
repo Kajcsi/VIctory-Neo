@@ -931,3 +931,44 @@ profiler, and A/B switches that flip while the game runs.
     which the tests here leave alone (the staging and the start are unit
     tested). How to get the file out of a console is ScarlettPort's guide:
     [docs/ps5-save-import.md](ps5-save-import.md) links it.
+
+34. **DLSS MODEL: AUTO, and a model name this build does not know is no
+    longer the end of the start** (1 December; upstream's commit carried,
+    and a fix). The F1 settings are one file for every build of this family
+    (`%LOCALAPPDATA%\victory\victory-settings.txt`). Upstream's menu gained
+    DLSS MODEL "AUTO (BY MODE)" on 28 November
+    (trustno1-coder/VIctory-NVIDIA `dbb16fe1`, by Alxspb: M for performance,
+    L for ultra performance, K for the rest, as NVIDIA's own app advises),
+    and a player who had picked it there could not start Neo at all:
+    `Error: VICTORY_DLSS_PRESET=auto: not one of default, e, f, j, k, l, m`,
+    exit code 1, "Failed" (issue 40). That commit is carried, so `auto`
+    means here what it means there. And the rule behind the failure is
+    changed: a name that is none of the known ones is said on the console
+    and in the log, and the default model is used. Tested: a start with
+    `--set VICTORY_DLSS_PRESET=auto` and one with a made-up name both reach
+    the cell at 33.2 frames a second (2560x1440, DLSS performance, FSR 3
+    frame generation; `main` 33.0 to 33.2), the picture as before, the
+    first with the log naming model M for DLSS performance, the second with
+    the default model and the line that says why.
+
+35. **The start says when the page file is too small** (1 December). What
+    Windows hands out is commit: RAM plus page file, less what is in use.
+    The process commits about 25 GB on the Series S profile and 33 to 40 GB
+    on Series X, most of it as the world loads. Three logs of one reporter
+    (issue 38: 32 GB of RAM, an RTX 3080, a page file of under 10 GB) ended
+    the same way: the world began to load, the frames stopped, and half a
+    minute later the title's own crash handler ran, with 313 to 980 MB of
+    commit left and 8.1 to 9.5 GB of RAM free. Nothing in the log named it
+    but a line about texture prefetch, and the report read "Failed".
+    Now the start reads the commit left (`GlobalMemoryStatusEx`) and, under
+    32 GB on Series S or 40 GB on Series X, prints one line (`memory`, and
+    a warning on `victory_gpu::memory` in the log): what Windows can still
+    give, of how much RAM and page file, what the game takes, and where in
+    Windows the page file is set (`crates/victory-gpu/src/commit.rs`). It
+    changes nothing else; a PC with room sees no line. With item 32 the
+    title no longer ends itself after half a minute of such a stall, but
+    the stall is still there until the page file is larger.
+    Tested on the test PC (62 GB of RAM, a page file of 60 GB) by having
+    another process commit memory without touching it until 34 GB were
+    left: the line came, with those figures; a start with 82 GB left printed
+    none. The line's wording is unit tested with the reporter's figures.

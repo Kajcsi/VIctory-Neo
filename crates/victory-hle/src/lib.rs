@@ -36,6 +36,8 @@ pub use victory_gpu::dxr;
 pub use victory_gpu::streamline;
 pub use victory_gpu::save_share;
 #[cfg(windows)]
+pub use victory_gpu::commit;
+#[cfg(windows)]
 pub use victory_gpu::reserve_upload_space;
 #[cfg(all(windows, feature = "diagnostics"))]
 pub use victory_gpu::replay;

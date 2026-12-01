@@ -90,6 +90,8 @@ pub mod replay;
 #[cfg(windows)]
 mod census;
 #[cfg(windows)]
+pub mod commit;
+#[cfg(windows)]
 mod residency;
 pub mod resource;
 pub mod ps5save;
