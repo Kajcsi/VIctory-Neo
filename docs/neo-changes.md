@@ -1239,3 +1239,72 @@ profiler, and A/B switches that flip while the game runs.
     files grow with every build whose shaders change (the driver keeps the
     old ones), so this check gets longer over time; NVIDIA's control panel
     has a setting for the size of its shader cache.
+
+43. **A PC short of commit: the room is asked for at the start, and a
+    refusal no longer ends the game at once** (1 December; issue 42).
+    Issue 42 (a laptop with 32 GB, an RTX 5070 Laptop GPU, started through
+    VILauncher): the game ran 30 s at 60 frames a second and closed with
+    the title's own breakpoint (0x80000003). The launcher's summary found
+    "out of memory" in the log. Only the log's last lines were sent, but
+    they read like item 35's PC: Windows had no commit left (RAM plus page
+    file) when the world began to load. Since item 32 such a PC no longer
+    stands still for half a minute first: the first allocation refused ends
+    the game at once, wherever it was asked for.
+    **Reproduced here** by holding the game's process alone to 16 GB of
+    commit (a job object with a limit per process; nothing else on the PC
+    is held: `victory-tools/jobcap.py`). The world's load ran into it each
+    time, and the game ended somewhere new each time: the layer's own
+    allocation ("memory allocation of 53520 bytes failed", then 0xC0000409),
+    a stack overflow in the display driver's error path (0xC00000FD), or the
+    card's device removed (0x887A0005), with hundreds to thousands of
+    refused buffers before it (`0x8007000E`).
+    **What is done now** (`crates/victory-gpu/src/commit.rs`):
+    - **The room is asked for at the start.** Where less commit is left than
+      the game takes (32 GB on Series S, 40 GB on Series X), the layer asks
+      Windows for it before the title runs: memory committed and never
+      touched, in steps of 512 MB, until enough is held (or nothing more
+      comes for five seconds), then let go. A page file that Windows
+      manages, the default, grows when commit asked for runs past its limit,
+      and stays grown until Windows restarts; so the world's load then finds
+      the room. No RAM is taken: pages never touched are only promised. A
+      page file of a fixed size does not grow; then the warning says so, as
+      before. `VICTORY_PAGEFILE_GROW=0`: not asked.
+    - **A refused commit of the title's own memory is asked again**
+      (`XMemVirtualAlloc`, where the title's breakpoint came from): every
+      100 ms for up to 20 s, while Windows grows its page file. It is said
+      once, in the window and the log, in plain words with the figures
+      ("Windows has no memory left to give the game: ... MB left to commit
+      ..."), again when the memory came back, and again if it did not. A
+      refusal with plenty left is said and not waited for. Diagnostics
+      builds do the same for every allocation of the layer's, in the
+      allocator that counts them. Release builds keep Windows' heap as it
+      is: an allocator of their own that did this was tried, measured 0.12
+      frames a second under `main` in four alternating cell runs (and the
+      build without it 0.05 under in two, so within what `main` itself
+      moves between sessions), and it does not save the game anyway, as the
+      next paragraph says.
+    - **The start's warning reads "little left to commit for the game"**:
+      the words VILauncher takes for Windows' commit, whose advice is the
+      page file's. "Out of memory" sends its users to a lower render scale,
+      which does not help here.
+    The display driver's own allocations cannot be asked again: a refusal
+    in there broke the device even when the layer's came back (one run:
+    memory back after 3.2 s, the game on, then "device removed" 12 s
+    later). That is why the room is asked for at the start, before the
+    title has a device. With a page file of a fixed size nothing comes:
+    the start then waits five seconds for nothing and warns, and the load
+    ends as before (tried with a limit that never rises: the warning, then
+    "memory allocation of 214032 bytes failed" at the load).
+    **Tested** with the limit emulating a page file that Windows grows (16
+    GB, raised to 60 GB three seconds after the process reaches it), the
+    Series S profile, DLSS quality, the prison cell:
+
+    | | `main` (9230ed46) | this |
+    |---|---|---|
+    | at the start | 15 GB left: the warning | asked for: 15 GB left, 58 GB 3.5 s later |
+    | the world's load | 6,446 refusals, ended (stack overflow) | no refusal; the cell at 39 to 41 frames a second to the end of the run |
+
+    Without a limit (this PC, with about 100 GB left to commit) nothing is asked for, and the speed is the same: the cell at 33.5 and 33.5 frames a second where `main` made 33.5 and 33.6 in turn with it, the picture the same, no longer load.
+    **Not known:** that issue 42 is this (its log will say: the `memory`
+    line at the start); and how a real page file grows under this asking:
+    it was emulated, not done to this PC's own page file, which has room.

@@ -431,12 +431,18 @@ const INNER: std::alloc::System = std::alloc::System;
 #[cfg(feature = "mimalloc")]
 const INNER: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-// SAFETY: every call goes to the allocator beneath unchanged; only counters
-// are kept beside it.
+use crate::commit::again;
+
+// SAFETY: every call goes to the allocator beneath unchanged (asked again
+// after a refusal); only counters are kept beside it.
 unsafe impl std::alloc::GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
         // SAFETY: the caller's contract, passed on.
-        let at = unsafe { INNER.alloc(layout) };
+        let mut at = unsafe { INNER.alloc(layout) };
+        if at.is_null() {
+            // SAFETY: as above.
+            at = again(layout.size(), || unsafe { INNER.alloc(layout) });
+        }
         if !at.is_null() {
             own(layout.size(), true);
             big(at, layout.size(), true);
@@ -446,7 +452,11 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
 
     unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
         // SAFETY: the caller's contract, passed on.
-        let at = unsafe { INNER.alloc_zeroed(layout) };
+        let mut at = unsafe { INNER.alloc_zeroed(layout) };
+        if at.is_null() {
+            // SAFETY: as above.
+            at = again(layout.size(), || unsafe { INNER.alloc_zeroed(layout) });
+        }
         if !at.is_null() {
             own(layout.size(), true);
             big(at, layout.size(), true);
@@ -463,7 +473,11 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
 
     unsafe fn realloc(&self, at: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
         // SAFETY: the caller's contract, passed on.
-        let moved = unsafe { INNER.realloc(at, layout, size) };
+        let mut moved = unsafe { INNER.realloc(at, layout, size) };
+        if moved.is_null() {
+            // SAFETY: as above (a refused realloc leaves the block as it was).
+            moved = again(size, || unsafe { INNER.realloc(at, layout, size) });
+        }
         if !moved.is_null() {
             own(layout.size(), false);
             own(size, true);
