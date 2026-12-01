@@ -90,6 +90,18 @@ fn bakes(pipeline: This) -> bool {
     in_order() > 0 && !pipeline.is_null() && bakes(pipeline)
 }
 
+/// Whether `pipeline` is one of a mirror's view's ([`Front::mirror_bind`]).
+fn mirror_part(pipeline: This) -> bool {
+    #[cfg(not(test))]
+    let part = crate::mirror::binds_part(pipeline);
+    #[cfg(test)]
+    let part = {
+        let _ = crate::mirror::binds_part;
+        pipeline == tests::MIRROR
+    };
+    part
+}
+
 /// Whether it is asked for.
 pub(crate) fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -143,6 +155,18 @@ impl Front {
         self.here = false;
         self.bound(bakes(pipeline));
         self.put(RESET, &[pipeline as u64]);
+        // The initial pipeline is bound here (a new list's, or a reset's).
+        self.mirror_bind(pipeline);
+    }
+
+    /// Before a bind of one of a mirror's view's pipelines: the title's
+    /// frame now. Its mask and its sky are tied by the frame of the title's
+    /// calls (`crate::mirror::colour`); the frame when our threads translate
+    /// them is often a later one.
+    fn mirror_bind(&mut self, pipeline: This) {
+        if mirror_part(pipeline) {
+            self.put(MIRROR_FRAME, &[pipeline as u64, crate::frame::current()]);
+        }
     }
 
     /// A pipeline is bound: whether one of the bake's ([`in_order`]). From
@@ -633,6 +657,10 @@ const CLEAR_DSV: u64 = after(15);
 const COPY_TEXTURE: u64 = after(16);
 /// Work of ours (`super::external`), boxed.
 const EXTERNAL: u64 = after(17);
+/// Ours, not a call of the title's: the title's frame at a bind of one of a
+/// mirror's view's pipelines, written down before it ([`Front::mirror_bind`]):
+/// pipeline, frame.
+const MIRROR_FRAME: u64 = after(18);
 
 /// Writes down work of ours at this place of a title list's stream
 /// ([`super::external`]); gives it back if the list is not written down.
@@ -686,6 +714,7 @@ extern "system" fn set_pipeline(this: This, pipeline: This) {
     // Before it is written down: the bind is the first call translated at
     // the call, or the first written down again ([`in_order`]).
     front(this).bound(bakes(pipeline));
+    front(this).mirror_bind(pipeline);
     put_pipeline(this, pipeline);
 }
 extern "system" fn list_close(this: This) -> HRESULT {
@@ -939,6 +968,7 @@ fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool)
                 let depth = if w[2] != 0 { place(n) } else { 0 };
                 state::targets(list, n as u32, handles.as_ptr(), 0, &depth);
             }
+            MIRROR_FRAME => state::mirror_frame(list, w[0] as This, w[1]),
             CLEAR_RTV => {
                 super::clear_rtv(
                     list,
@@ -1056,6 +1086,8 @@ mod tests {
 
     /// The pipeline the tests take for one of the bake's.
     pub(super) const BAKE: This = 0x1000 as This;
+    /// The pipeline the tests take for one of a mirror's view's.
+    pub(super) const MIRROR: This = 0x2000 as This;
 
     /// What the tests' translation saw: the value of each `TOPOLOGY` call,
     /// and whether the title's thread translated it.
@@ -1157,6 +1189,47 @@ mod tests {
                 "slot {slot} is written down and not there"
             );
         }
+    }
+
+    /// A mirror's pipeline, bound at the list's start or later, has the
+    /// title's frame at the call written down before its bind: after the
+    /// reset, or before the bind's own words. Other pipelines have none.
+    #[test]
+    fn a_mirror_bind_has_the_title_frame_written_down() {
+        let ops = |w: &[u64]| {
+            let (mut i, mut ops) = (0, Vec::new());
+            while i < w.len() {
+                let (op, len) = (w[i] & 0xffff, (w[i] >> 16) as usize);
+                ops.push((op, w[i + 1..i + 1 + len].to_vec()));
+                i += 1 + len;
+            }
+            ops
+        };
+        let mut f = Front::default();
+        f.begin(0, MIRROR);
+        let frame = crate::frame::current();
+        let words = std::mem::take(&mut f.words);
+        let written = ops(&words);
+        assert_eq!(written[0], (RESET, vec![MIRROR as u64]));
+        assert_eq!(written[1].0, MIRROR_FRAME);
+        assert_eq!(written[1].1[0], MIRROR as u64);
+        assert!(written[1].1[1] <= frame);
+        assert_eq!(written.len(), 2);
+        // A bind later in the list: the frame, then the bind, each time.
+        for _ in 0..2 {
+            f.mirror_bind(MIRROR);
+            f.put(Plain::SET_PIPELINE as u64, &[MIRROR as u64]);
+        }
+        let words = std::mem::take(&mut f.words);
+        let written: Vec<u64> = ops(&words).iter().map(|o| o.0).collect();
+        let pair = [MIRROR_FRAME, Plain::SET_PIPELINE as u64];
+        assert_eq!(written, [pair, pair].concat());
+        // Any other pipeline: nothing more.
+        f.begin(0, 0x3000 as This);
+        f.mirror_bind(std::ptr::null());
+        f.mirror_bind(0x3000 as This);
+        let words = std::mem::take(&mut f.words);
+        assert_eq!(ops(&words).iter().map(|o| o.0).collect::<Vec<_>>(), [RESET]);
     }
 
     /// Arguments come out of a stream as they went in.

@@ -1081,3 +1081,36 @@ profiler, and A/B switches that flip while the game runs.
     pipelines are in flight then, and naming eight cannot remove it. The
     report is the first thing that put a number on it.
     Open: why seven of eight keys the report names are not in the book.
+
+39. **A mirror's view no longer loses its light for a frame** (1 December;
+    ported from ScarlettPort). A mirror's reflected view is given the
+    light around by a pass of the layer's own (item 8, the stand-in for the
+    title's traced light). The pass needs the colour texture that the
+    view's mask draw named, and took it only when the frame counter still
+    had the same value at the view's sky draw as at the mask draw. Both
+    were read when our threads translated the draws, which is later than
+    the title's calls and several lists at a time, so the counter had
+    sometimes moved on: the pass was skipped and the mirror showed the
+    sun's light alone for that frame, a dark flicker. Found and fixed in
+    ZigZagBoi1/ScarlettPort's pull request 839 (GPL-3.0-or-later), on code
+    that came from here: the title's frame at the moment it binds one of a
+    mirror's pipelines is written into the recorded stream, and the mask
+    and the sky are matched by that frame (the same, or one apart; the
+    sky's own list's mask first). Ported with its tests and its log line
+    (every five seconds while a mirror's sky is drawn: how many were given
+    the light and how many were left without). One line of its test is
+    left out (it checks a repeat filter this tree does not have), and
+    `VICTORY_MIRROR_FRAME=0` is added: the tie as it was, to tell the two
+    apart.
+    **Measured** in the walk through the cell, whose mirror comes into
+    view (1 December, RTX 3090 Ti, 2560x1440, DLSS performance, FSR 3
+    frame generation, one build, the switch off and on):
+
+    | | mirror views drawn | given the light | left dark |
+    |---|---|---|---|
+    | the tie as it was, two walks | 78, 80 | 77, 77 | 1, 3 |
+    | by the title's frame, two walks | 78, 77 | 78, 77 | 0, 0 |
+
+    The cell, standing: 33.8 and 34.0 frames a second with it where `main` made 33.6 and 33.6
+    in turn, the picture the same; 36 of 36 mirror views lit in one such
+    run.

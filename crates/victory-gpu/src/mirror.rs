@@ -29,7 +29,7 @@
 //! Nothing is added while the stand-in for the indirect light is off or has
 //! kept no frame yet, nor while the title's rays run.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::RECT;
@@ -75,26 +75,100 @@ fn parse(set: Option<&str>) -> f32 {
     }
 }
 
-/// The title texture that holds the colour of the mirror view's surfaces, as
-/// the last material mask was made from it, and the frame that was in.
-static COLOUR: AtomicUsize = AtomicUsize::new(0);
-static COLOUR_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
-
-/// The mask's draw reads `resource` as the view's colour.
-pub(crate) fn note_colour(resource: usize) {
-    COLOUR.store(resource, Relaxed);
-    COLOUR_FRAME.store(crate::frame::current(), Relaxed);
+/// Whether a bind of the title pipeline `pipeline` is one of a mirror's
+/// view's parts ([`Part`]), with the light on: the bind's frame is then
+/// written down with it ([`crate::list::thin`]).
+pub(crate) fn binds_part(pipeline: This) -> bool {
+    level() > 0.0 && crate::pipeline::shaders_any(pipeline, |s| s.mirror.is_some())
 }
 
-/// The colour noted in the frame being recorded, if one was (an address
-/// from an earlier frame may be of a texture the title has released).
-pub(crate) fn colour() -> Option<usize> {
-    let colour = COLOUR.load(Relaxed);
-    (colour != 0 && COLOUR_FRAME.load(Relaxed) == crate::frame::current()).then_some(colour)
+/// The title texture that holds the colour of the mirror view's surfaces,
+/// as the last material mask was made from it, and the title's frame of
+/// that draw (the latest frame's: a mask translated late does not replace
+/// one of a later frame).
+static COLOUR: Mutex<Option<(usize, u64)>> = Mutex::new(None);
+
+/// The mask's draw of the title's frame `frame` reads `resource` as the
+/// view's colour.
+pub(crate) fn note_colour(resource: usize, frame: u64) {
+    let mut colour = COLOUR.lock().unwrap_or_else(|e| e.into_inner());
+    if colour.is_none_or(|(_, noted)| frame >= noted) {
+        *colour = Some((resource, frame));
+    }
 }
 
-/// Passes recorded since the start, for the frame-rate line.
+/// Whether a mask drawn in the title's frame `noted` may give its colour to
+/// a sky drawn in frame `frame`: the same frame or one apart. The frames are
+/// those of the title's calls, not of their translation: with
+/// `VICTORY_THIN=1` our threads translate the calls later, several lists
+/// at a time, and the title's frame often moved on between the mask and the
+/// sky (each time the view was left with the sun's light alone: a dark
+/// frame in the mirror, 2 in 6 s of the cell's). The same frame is what the
+/// fix rests on. One apart is a guard, and the replayed walks never needed
+/// it (0 of 406 skies): a sky in another list than its mask, if
+/// translated before it, would find the mask of the frame before, of the
+/// same texture. An address from a frame further off may be of a texture
+/// the title has released.
+fn near(noted: u64, frame: u64) -> bool {
+    if by_title_frame() { noted.abs_diff(frame) <= 1 } else { noted == frame }
+}
+
+/// Whether the mask and the sky are tied by the title's frame (`VICTORY_MIRROR_FRAME=0`: as
+/// before 1 December 2026, by the frame our threads translate them in, and the same one only;
+/// for telling what the tie changes: the log's line counts the skies left without the light).
+pub(crate) fn by_title_frame() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_MIRROR_FRAME").is_none_or(|v| v != "0"))
+}
+
+/// The colour for the sky drawn in the title's frame `frame`, and the frame
+/// of the mask that named it: the last mask of the sky's own list (`own`,
+/// colour and frame), else the last one noted, if of a frame near it
+/// ([`near`]).
+pub(crate) fn colour(frame: u64, own: Option<(usize, u64)>) -> Option<(usize, u64)> {
+    let last = *COLOUR.lock().unwrap_or_else(|e| e.into_inner());
+    let usable = |c: Option<(usize, u64)>| {
+        c.filter(|&(colour, noted)| colour != 0 && near(noted, frame))
+    };
+    usable(own).or_else(|| usable(last))
+}
+
+/// Passes recorded since the start (the first three are logged).
 pub(crate) static LIT: AtomicU64 = AtomicU64::new(0);
+
+/// Since the last line of the log, of the skies of a mirror's view drawn
+/// with the light on: those given the pass, those with no colour noted near
+/// their frame, those the pass refused (`light` false: sizes, format, the
+/// stand-in not ready, no rectangle); and of them those given the colour of
+/// a mask a frame apart. Each sky is counted once, at its end, in one of the
+/// first three, so a line never shows half of one.
+static SKIES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// A sky of title frame `frame` drawn with the light on: the colour found
+/// for it ([`colour`]), and whether the pass was recorded.
+pub(crate) fn counted(frame: u64, found: Option<(usize, u64)>, lit: bool) {
+    let kind = match (found, lit) {
+        (None, _) => 1,
+        (Some(_), true) => 0,
+        (Some(_), false) => 2,
+    };
+    SKIES[kind].fetch_add(1, Relaxed);
+    if found.is_some_and(|(_, noted)| noted != frame) {
+        SKIES[3].fetch_add(1, Relaxed);
+    }
+}
+
+/// For the frame-rate line, while mirrors' views are drawn.
+pub(crate) fn line(_frames: f64) {
+    let [lit, none, refused, apart] = [0, 1, 2, 3].map(|i| SKIES[i].swap(0, Relaxed));
+    let skies = lit + none + refused;
+    if skies > 0 {
+        tracing::info!(
+            "mirrors' views since the last line (VICTORY_MIRROR_AMBIENT={}): {skies} skies drawn: {lit} given the light around before them, {none} without a colour noted near their frame, {refused} refused by the pass; {apart} with the colour of a mask a frame apart",
+            level()
+        );
+    }
+}
 
 const VIEWS: u32 = 64;
 
@@ -372,6 +446,40 @@ mod tests {
     fn the_pass_builds() {
         crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1")).unwrap();
         crate::host::compile(SOURCE, s!("light"), s!("ps_5_1")).unwrap();
+    }
+
+    /// A sky takes the colour of a mask of its own frame of the title's or
+    /// one apart, its own list's first; never one further off, and a mask
+    /// translated late does not replace one of a later frame. (The only
+    /// test of the noted colour: it is one for the whole process.)
+    #[test]
+    fn a_sky_takes_a_mask_of_its_frame_or_one_apart() {
+        let colour_of = |frame, own| colour(frame, own).map(|(c, _)| c);
+        assert_eq!(colour_of(10, None), None);
+        note_colour(0xa000, 10);
+        assert_eq!(colour_of(10, None), Some(0xa000));
+        // The title's frame moved on before the sky (or the sky's list was
+        // translated first): one apart.
+        assert_eq!(colour_of(11, None), Some(0xa000));
+        assert_eq!(colour_of(9, None), Some(0xa000));
+        // Further off: none.
+        assert_eq!(colour_of(12, None), None);
+        // Its own list's mask first, if near.
+        assert_eq!(colour_of(10, Some((0xb000, 10))), Some(0xb000));
+        assert_eq!(colour_of(10, Some((0xb000, 3))), Some(0xa000));
+        assert_eq!(colour_of(10, Some((0, 10))), Some(0xa000));
+        // A mask of an earlier frame translated late is not kept.
+        note_colour(0xc000, 9);
+        assert_eq!(colour_of(10, None), Some(0xa000));
+        note_colour(0xd000, 11);
+        assert_eq!(colour_of(12, None), Some(0xd000));
+        assert_eq!(colour_of(14, None), None);
+        // Each sky in one count; one apart counted besides.
+        counted(12, colour(12, None), true); // lit, a frame apart
+        counted(11, colour(11, None), false); // refused
+        counted(14, colour(14, None), true); // no colour
+        let counts = [0, 1, 2, 3].map(|i| SKIES[i].swap(0, Relaxed));
+        assert_eq!(counts, [1, 1, 1, 1]);
     }
 
     #[test]

@@ -575,6 +575,10 @@ game. The full list, with the numbers of each, is in
   at half to two thirds of its light. Filled, the cell's walls are 40 %
   brighter and the first house is close to the console's. Found by
   gtport646.
+- **A mirror no longer goes dark for a frame** (1 December, from
+  ScarlettPort): the light given to a mirror's view was skipped whenever
+  the game's frame counter had moved on between two of its draws, 4 times
+  in 158 views of the cell's mirror here; now 0 in 155.
 - **Mirrors reflect.** The title draws what a mirror shows as a second view;
   two faults kept it empty and then black. The fix of the second went to
   that tree as a
