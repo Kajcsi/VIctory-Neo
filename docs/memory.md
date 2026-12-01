@@ -263,6 +263,17 @@ It happened in 2 of some 340 runs before, and in 3 of some 35 runs in which the
 process's memory, the driver's cache files with it, had been taken out of the
 working set in the first minute and a half. Hence point 3 above.
 
+**What the driver was doing (found 1 December).** When NVIDIA's store opens
+one of its cache files it walks every record of it with a CRC32 check and
+builds its index, all while it holds the driver's lock. Making the device
+opens one file; the first task of the driver's background work opens the
+other, and that task comes when the world's pipelines are first made. By
+then the load has filled the memory and the file is no longer in Windows'
+cache, so the check reads all of it (16 GB here) from the disk at about
+0.45 GB a second, and the 16 GB it brings in run the PC short as well. The
+background work is now off on NVIDIA cards and that file is never opened:
+[docs/neo-changes.md](neo-changes.md), item 42.
+
 Not done: keeping the title from ending itself after a long frame. It is the
 title's own check, on its render thread after the present returns.
 

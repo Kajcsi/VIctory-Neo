@@ -1177,15 +1177,20 @@ fn create() -> anyhow::Result<Host> {
         // run drew a white-painted material black with the pipelines `victory
         // warm` had compiled (launcher run rel4, 2026-11-27).
         crate::pipeline::samplers::prime(&device);
-        // `VICTORY_D3D12_BACKGROUND=0`: the runtime's background work (the
-        // driver compiling shaders again on the "D3D Background Thread"s,
-        // for minutes after pipelines were made or loaded) is switched off.
-        // An experiment: while those threads ran, the same shot took
-        // 1,000-1,200 ms a frame, and 830-950 ms from the moment they
-        // stopped (run 54, 08:32:01 to 08:32:06). Left as it is by default:
-        // whether the card is slower with the shaders it then keeps is not
-        // known.
-        if std::env::var_os("VICTORY_D3D12_BACKGROUND").is_some_and(|v| v == "0")
+        // The runtime's background work (the driver compiling shaders again
+        // on the "D3D Background Thread"s) is switched off on NVIDIA's cards
+        // ([`background_off`]). Its first task in a run opens a second file of
+        // the driver's shader cache (`*.nvph`, 16 GB for this title on the
+        // test PC), and NVIDIA's store checks every record of a file it opens
+        // while it holds the driver's lock. At the world's load that file is
+        // no longer in Windows' cache of files, so the check read it from the
+        // disk at about 0.45 GB a second: 30 to 38 s in which every pipeline
+        // being made and the threads that translate lists waited, the cell at
+        // 2 to 24 frames a second with hundreds of draws left out, often no
+        // frame for ten seconds (nine stall dumps of 1 December, all on a
+        // background thread at one instruction of `NvMemMapStoragex.dll`).
+        // With the work off that file is never opened.
+        if background_off(std::env::var("VICTORY_D3D12_BACKGROUND").ok().as_deref(), crate::indirect::vendor(&device))
             && let Ok(device6) = device.cast::<ID3D12Device6>()
         {
             let set = device6.SetBackgroundProcessingMode(
@@ -1194,7 +1199,12 @@ fn create() -> anyhow::Result<Host> {
                 None,
                 None,
             );
-            tracing::info!(ok = set.is_ok(), "the host's background shader work is switched off (VICTORY_D3D12_BACKGROUND=0)");
+            tracing::info!(
+                ok = set.is_ok(),
+                "the host's background shader work is switched off (on NVIDIA by default: its first task reads a whole \
+                 shader cache file of the driver's under the driver's lock, which held the world's load up for half a \
+                 minute; VICTORY_D3D12_BACKGROUND=1: on)"
+            );
         }
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
         // cross-lane code stays in 32-lane halves translated for waves of 32
@@ -1316,8 +1326,35 @@ pub(crate) fn warp_adapter() -> windows::core::Result<IDXGIAdapter> {
     }
 }
 
+/// Whether the runtime's background work is switched off on a card of `vendor`:
+/// `VICTORY_D3D12_BACKGROUND` `0` off, `1` on; else off on NVIDIA's cards (see where
+/// the device is made) and left on elsewhere, where it was not measured.
+fn background_off(spec: Option<&str>, vendor: Option<u32>) -> bool {
+    match spec.map(str::trim) {
+        Some("0") => true,
+        Some("1") => false,
+        _ => vendor == Some(0x10DE),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// Off on NVIDIA unless asked for; on elsewhere unless switched off.
+    #[test]
+    fn background_work_is_off_on_nvidia_unless_asked_for() {
+        use super::background_off;
+        let (nvidia, amd, intel) = (Some(0x10DE), Some(0x1002), Some(0x8086));
+        assert!(background_off(None, nvidia));
+        assert!(!background_off(None, amd));
+        assert!(!background_off(None, intel));
+        assert!(!background_off(None, None));
+        assert!(!background_off(Some("1"), nvidia));
+        assert!(background_off(Some("0"), amd));
+        assert!(background_off(Some(" 0 "), None));
+        assert!(background_off(Some("yes"), nvidia));
+        assert!(!background_off(Some(""), amd));
+    }
+
     /// A failed call waits a second; a success clears the wait.
     #[test]
     fn swap_chain_failures_retry_once_per_second_and_success_clears_the_wait() {

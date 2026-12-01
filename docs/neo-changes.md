@@ -1183,3 +1183,59 @@ profiler, and A/B switches that flip while the game runs.
     key. ScarlettPort reports one such save loaded as it was; Noamb15's
     converter rewrites it with the key and is the tool to use if that
     turns out to matter, and for taking a save back to the PS5.
+
+42. **On NVIDIA cards the world's load no longer stops for half a minute**
+    (1 December). The prison cell came up, and then for 1 to 38 seconds
+    nothing new could be drawn: the cell at 1 to 24 frames a second with
+    hundreds of draws a frame left out, often no frame at all for ten
+    seconds and more, then the game went on. The stacks the layer prints
+    after ten seconds without a frame (nine runs of that day) all had the
+    same thing: one of Direct3D's "D3D Background Thread"s inside NVIDIA's
+    `NvMemMapStoragex.dll`, at one instruction, every pipeline thread and
+    the threads that translate the title's lists waiting on the driver's
+    lock behind it.
+    **What it is.** NVIDIA's driver keeps what it compiled in files of its
+    own (`*.nvph` in its `DXCache` folder), mapped whole into the process:
+    for this title two of 16 GB each on the test PC. When its store opens
+    such a file it walks every record of it with a CRC32 check and builds
+    its index (the loop that instruction is in), and it does so holding
+    the driver's lock. Making the device opens one of the two. The other is
+    opened by the first task of the runtime's background work (the driver
+    compiling shaders again on those background threads), and that task
+    comes when the world's pipelines are first made, in the cell. By then
+    the load has filled the memory and the file is no longer in Windows'
+    cache of files, so the check reads all of it from the disk by page
+    faults at about 0.45 GB a second: 34 s in the run in which a watch of
+    the mapping showed it, the file going from 0.8 to 15.8 GB
+    in memory over exactly the time the pipelines waited. Those 16 GB also
+    ran the PC short of memory and set off a hand-back.
+    **The fix:** the background work is switched off on NVIDIA's cards
+    (`ID3D12Device6::SetBackgroundProcessingMode` with
+    `DISABLE_BACKGROUND_WORK`, which `VICTORY_D3D12_BACKGROUND=0` did since
+    November as an experiment). That file is then never opened.
+    `VICTORY_D3D12_BACKGROUND=1` leaves the work on; other cards are left
+    as they were (not measured).
+    **Measured** (RTX 3090 Ti, driver 616.92, 2560x1440, DLSS performance,
+    FSR 3 frame generation, float forms on, a full preload):
+
+    | | background work on (before) | off (now) |
+    |---|---|---|
+    | the cell: the longest frame in the two minutes after it is first drawn | 1.3, 6.8, 11.3, 28.1 and 38.3 s (0.2 s once, in the run right after the preload, when the file was still in Windows' cache) | 0.20, 0.22, 0.22, 0.22, 0.24 and 0.25 s |
+    | the walk with camera turns: the longest frame of the load | 26.0 and 22.3 s | 0.28 and 0.23 s |
+    | the walk: frames a second, long frames, frames over 50 ms | 27.5 and 28.8; 30 and 42; 36 and 55 | 28.4 and 27.7; 21 and 26; 34 and 38 |
+    | the cell standing, once loaded: frames a second | 33.7, 33.6, 33.9, 33.5, 33.8, 33.8 (33.72) | 33.5, 33.5, 33.3, 33.5, 33.5, 33.5 (33.47) |
+    | the cell standing: median frame, and the 99th percentile | 29.5 ms, 42.0 ms | 29.4 ms, 43.7 ms |
+
+    **What it costs:** standing still in the cell about 0.25 frames a
+    second (0.7 %) and 1.7 ms at the 99th percentile, in six runs of each;
+    the median frame is the same. Whether the shaders the driver would have
+    compiled again in the background make a longer session faster is not
+    known. The picture is the same (the wall and the hair in all twelve
+    cell runs).
+    **Not changed:** making the device opens the other file and checks it
+    the same way. On a cold start that is about 25 s at the start of every
+    launch (in the launcher's own `victory shader-model` question, and
+    again, from Windows' cache by then, a few seconds in the game). The
+    files grow with every build whose shaders change (the driver keeps the
+    old ones), so this check gets longer over time; NVIDIA's control panel
+    has a setting for the size of its shader cache.

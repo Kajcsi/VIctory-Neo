@@ -150,9 +150,18 @@ monitor's refresh rate.
   Tried here with a stall of 40 seconds made on purpose: the build before
   ended at `+0x23cf683`, this one played on. A stall is still a stall: the
   log says what stood still (every thread's stack after ten seconds without
-  a frame). The one caught so far was the display driver at its own shader
-  cache while the world's pipelines were first drawn:
-  [docs/memory.md](docs/memory.md).
+  a frame).
+- **On NVIDIA cards the world's load no longer stops for half a minute**
+  (from 1 December). The stop in the prison cell, 1 to 38 seconds in seven
+  of seven runs here, was NVIDIA's driver reading the whole of a 16 GB file
+  of its shader cache, record by record, while it held its lock: its
+  background work opens that file the first time it runs. That work is now
+  off on NVIDIA cards, and the longest frame of the load was under 0.3
+  seconds in eight runs of eight. It costs about 0.25 frames a second
+  standing still in the cell (33.5 against 33.7); walking with camera turns
+  it is the same speed with fewer long frames. `--set
+  VICTORY_D3D12_BACKGROUND=1` turns it back on. Details:
+  [docs/neo-changes.md](docs/neo-changes.md), item 42.
 - **The first start asks once whether to download NVIDIA's DLSS files**
   (RTX cards). Either way works: in the cell DLSS Quality measured 31.4 and
   Performance 31.7 against 30.9 without it (on the build of 27 November).
