@@ -55,19 +55,6 @@ will play with:
 target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --series-s --preload
 ```
 
-**Prepare selected mesh pipelines on the playing device.** If the same scene
-still stalls on a mesh pipeline with static samplers, run it once with
-`VICTORY_PIPELINE_BOOK=1`, `VICTORY_PIPELINE_WAIT_REPORT=1` and
-`VICTORY_LOG=warn,victory_gpu::pipeline=info`. In the log, look for a
-`slow host mesh pipeline call` with `accepted=true` and a positive
-`static_samplers` count. Copy its 32-digit hexadecimal `recipe` value to a
-plain text file, one key per line, up to eight distinct keys. On the next
-run, use the same pipeline cache and set `VICTORY_LIVE_MESH_KEYS` to that
-file's path. This moves creation of matching pipelines to startup. The
-`process-local static mesh pipelines at startup` line reports how many
-were prepared. A `process-local mesh pipeline hit` confirms the first
-reuse of each pipeline during play.
-
 **The numbers at the top** are the Series X profile at 2560x1440 from a 1280x720
 scene, with frame generation:
 
@@ -290,6 +277,24 @@ every later start, whatever the command line says. If an option seems to do
 nothing, look in F1 first, or delete that file to start from the options
 again. `--fsr` and `--set` are not in the menu and always count. (With
 AMD's upscaler on, the menu's DLSS row reads "DLSS (AMD FSR IS ON)".)
+
+**Slow pipelines: a report, and a few prepared at the start** (advanced;
+by aboudoux, pull request 41). `--set VICTORY_PIPELINE_WAIT_REPORT=1` logs
+every wait for a pipeline and every host mesh pipeline creation of 50 ms or
+more, with its `recipe` key (`victory_gpu::pipeline` at `info`). If the
+same scene stalls on the same mesh pipelines with static samplers on every
+run, they can be made before the game starts: run it once with the report
+and `VICTORY_PIPELINE_BOOK=1`, look for `slow host mesh pipeline call` with
+`accepted=true` and a positive `static_samplers` count, and copy the
+32-digit `recipe` values to a text file, one a line, eight at most. On the
+next run, with the same cache, set `VICTORY_LIVE_MESH_KEYS` to that file's
+path. `process-local static mesh pipelines at startup` says how many were
+prepared, and `process-local mesh pipeline hit` confirms the first reuse of
+each. A key that is not in the cache's pipeline book is passed over.
+Read the times first: calls of many seconds that all return at the same
+moment are not those pipelines' own cost but calls waiting behind the
+display driver, and preparing them changes nothing
+([docs/neo-changes.md](docs/neo-changes.md), item 38).
 
 ### Keyboard and mouse
 

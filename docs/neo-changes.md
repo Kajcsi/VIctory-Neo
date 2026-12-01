@@ -1049,3 +1049,35 @@ profiler, and A/B switches that flip while the game runs.
     here) and not when a frame happens to be submitted; it does not make
     the load's own stalls shorter. An ordinary run with the thread: 33.6
     frames a second, the picture the same.
+
+38. **A report of slow pipelines, and chosen mesh pipelines prepared at the
+    start** (1 December; aboudoux, pull request 41, merged as it came).
+    Mesh pipelines with static samplers do not go through the pipeline
+    library on disk; on its author's RTX 3090 eight of them took 632 to
+    1,854 ms to create on every run. `VICTORY_LIVE_MESH_KEYS=<file>` (up to
+    eight recipe keys) makes those before the title starts, on the device
+    the game plays on, and reuses them only for the same device, root
+    signature bytes, linked shader code, graphics state and depth bounds;
+    anything else falls through to ordinary creation. Without the switch
+    nothing is prepared. `VICTORY_PIPELINE_WAIT_REPORT=1` logs waits and
+    host mesh creations of 50 ms or more with their keys. Its author's own
+    measurement: the eight creations and 29 waits gone from play, no gain
+    in frames a second (one scene of three slower), one pass each.
+    **Here** (RTX 3090 Ti, 2560x1440, DLSS performance, FSR 3 frame
+    generation, merged onto `d87137a0`): with no switch the cell at 33.4
+    frames a second where `main` made 33.6 and 33.8 in the same hour (one
+    build's repeats spread from 33.4 to 33.9), the picture the same; its
+    four tests pass, the hardware one included.
+    **What the report showed here is another thing than on its author's
+    PC.** In a walk through the cell: 17 slow mesh calls, twelve of them
+    23.6 to 34.4 seconds, all twelve returning within one second. With the
+    eight slowest keys named: one was in the pipeline book and was
+    prepared, in about 30 ms, where it had taken 34.4 s the run before; the
+    other seven are not in `known-pipelines.bin`. In that run ten other
+    keys took 29 to 38 s and returned together. So on this PC these are
+    not creation times: they are calls waiting behind the display driver
+    as the world loads (`docs/memory.md`, "A launch that stands still":
+    the driver's store of compiled programs holding its lock), whichever
+    pipelines are in flight then, and naming eight cannot remove it. The
+    report is the first thing that put a number on it.
+    Open: why seven of eight keys the report names are not in the book.
