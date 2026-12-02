@@ -235,73 +235,97 @@ reservation's base, over all of its lead: the "heap" row is the lead (10 + 1
 one that separates the 10, 1 and 27 MiB parts; nearly all of the heap row's
 work is in the 27 MiB part.
 
-Standing at 1440 in the bench's window, the census's first round (build
-aabdcaa5; runs cen_main and cen_main2; per frame, the mean of the two runs'
-medians):
+Standing at 1440 in the bench's window (2 December, build 688645ee; runs
+c4_main and c4_main3; per frame, the mean of the two runs' medians):
 
 | Region | Guard faults | Stores beside the guard | Blocks made read-only | Refresh steps | Known to copy nothing | Refreshed (MB) | Runs sent up | Sent up (MB) | Submitting thread (ms) | The same, refreshes by MB (ms) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Heap (the lead) | 112 | 260 | 112 | 40 | 14 | 12.81 | 111 | 10.89 | 3.72 | 2.99 |
+| Heap (the lead) | 112 | 259 | 112 | 40 | 13 | 16.09 | 128 | 12.49 | 2.75 | 2.84 |
 | Reservation lead | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Reservation, write-combined 47 MiB | 6 | 2 | 6 | 7 | 3 | 0.49 | 153 | 0.43 | 0.06 | 0.12 |
-| Reservation, cached 100 MiB | 69 | 84 | 68 | 1 | 0 | 5.46 | 18,312 | 5.94 | 2.04 | 2.71 |
-| Pool (2,199 MiB) | 0 | 0 | 0 | 7,964 | 7,058 | 7.69 | 228 | 6.30 | 4.89 | |
-| Arena (24 GiB) | 0 | 0 | 0 | 2,303 | 2,226 | 5.35 | 17 | 1.16 | 2.64 | |
-| Other placeholders | 59 | 701 | 60 | 486 | 333 | 6.13 | 33 | 6.13 | 1.17 | |
-| Other memory | 0 | 0 | 0 | 198 | 125 | 0.41 | 27 | 0.08 | 0.41 | |
+| Reservation, write-combined 47 MiB | 6 | 2 | 6 | 7 | 3 | 0.62 | 147 | 0.52 | 0.22 | 0.12 |
+| Reservation, cached 100 MiB | 68 | 80 | 68 | 1 | 0 | 6.55 | 18,083 | 6.65 | 1.36 | 1.38 |
+| Pool (2,199 MiB) | 0 | 0 | 0 | 7,966 | 7,030 | 6.81 | 236 | 5.48 | 4.79 | |
+| Arena (24 GiB) | 0 | 0 | 0 | 2,403 | 2,318 | 4.98 | 14 | 0.76 | 2.32 | |
+| Other placeholders | 49 | 489 | 49 | 486 | 329 | 6.12 | 33 | 6.12 | 1.18 | |
+| Other memory | 0 | 0 | 0 | 197 | 122 | 0.41 | 24 | 0.07 | 0.41 | |
 
 "Submitting thread" is the submitting thread's time per region: its asking,
 its refreshes' wall time, the time recording sends and passes, all shared
-out (estimates). That round booked a refresh step's time at the step's first
-byte, and the title's 174 MiB buffer begins in the heap's 27 MiB part, so
-the write-combined and cached parts took almost none of the refreshes' time.
-The last column pools the four reservation rows' refresh time and shares it
-by MB refreshed (an estimate, `censum.py`). The second round (2 December)
-shares the time of a step that crosses an edge by the bytes it refreshed per
-region; its own bench numbers are not measured yet.
+out (estimates; the counts and the MB are exact). The time of a step that
+crosses an edge (the title's 174 MiB buffer begins in the heap's 27 MiB part
+and runs to the reservation's end) is shared by the bytes it refreshed per
+region. The last column pools the four reservation rows' refresh time and
+shares it by MB refreshed instead (`censum.py`); the two readings agree
+within 0.1 ms a row. A third run of the same build (fj20_on) gives the same
+rows within 0.15 ms: heap 2.64, write-combined 0.22, cached 1.37, pool 4.91,
+arena 2.31, other placeholders 1.19, other memory 0.39.
 
-Against the log's own counts over the same spans: guard faults 259.0 against
-259.0 and 246.1 against 246.2; blocks made read-only 263.7 against 263.7 and
-248.4 against 248.4; kernel askings 220.8 against 220.8 and 218.8 against
-218.8; MB refreshed 39.91 against 39.93 and 37.79 against 37.79. The shared
-times cover the frame line's refreshes (8.10 of 8.07 ms, 7.58 of 7.54), 2.39
-of 2.77 and 2.34 of 2.72 ms of the submission's asking, and 5.10 of 6.82 and
-4.71 of 6.33 ms "for copies in the card's memory" (the rest of that part is
-neither sends nor passes).
+Against the log's own counts over the same spans: guard faults 240.16
+against 240.15 and 234.26 against 234.29; blocks made read-only 241.13
+against 241.15 and 235.80 against 235.76; kernel askings 218.95 against
+218.99 and 223.11 against 223.10; MB refreshed 41.55 against 41.55 and 41.94
+against 41.94. The shared times cover the frame line's refreshes (8.12 of
+8.09 ms, 8.12 of 8.08), 2.40 of 2.79 and 2.31 of 2.69 ms of the submission's
+asking, and 2.59 of 4.50 and 2.62 of 4.50 ms "for copies in the card's
+memory": 1.9 ms a frame of that part is neither sends nor passes (gathering
+what changed, the hashes' buffers, planning and closing the list) and is in
+no region's row.
 
-The census's own cost in that round: the submitting thread's preparing was
-28.0 and 26.8 ms a frame with it on, 25.1 and 24.8 ms with it off (2.45 ms
-more), and the world 32.2 and 33.6 frames a second against 35.3 and 35.8.
-The review placed it inside the spans the census times (counting some
-18,000 runs a frame sent up from the cached part one by one); that part was
-not measured apart. The second round reads the clock before counting
-anything there and classifies a copy at once when it lies in one region.
-Its cost is not measured yet.
+The census's own cost: the submitting thread's preparing is 25.5, 25.4 and
+25.4 ms a frame with it on and 24.4, 24.7 and 24.9 ms with it off in the
+same build (0.8 ms more), the world 35.4, 35.8 and 35.5 frames a second
+against 36.3, 36.0 and 35.5. A release build has none of it: 36.8 and 36.5
+frames a second against main's 35.6 and 36.4 in the same sittings, and the
+text "region census" is not in its executable.
 
-What the gates read from that round:
+At 4K (one run, c4_4k) the write-combined part has 0.14 ms and 0.45 MB a
+frame, the heap 1.07 ms, the cached part 0.67 ms, the pool 4.53 ms, the
+arena 2.52 ms, other placeholders 0.48 ms (66 faults and 830 stores). On the
+walk with camera turns (c4_walk) the heaviest frames over the turn steps
+refresh, least / median / most: heap 9.7 / 22.1 / 28.8 MB, write-combined
+0.00 / 0.79 / 2.03, cached 3.0 / 9.7 / 22.7, arena 3.4 / 6.9 / 106.1.
+
+What the gates read (three standing runs at 1440, two with
+`VICTORY_PORT_CONSTANTS=1`, the walk):
 - G-d (the 47 MiB write-combined part): no. Its submitting-thread time is
-  0.06 ms (0.12 ms by MB), against 3.0 ms; the heaviest turning frame
-  refreshes 0.66 MB there (median), against 10 MB. `VICTORY_PORT_CONSTANTS=1`
-  took 9.75 ms off the preparing against the census runs and 7.30 ms against
-  the same build's flag-off runs (the census's own cost is in the first);
-  the share of it the 47 MiB part could give is 0.10 ms (0.19 ms by MB).
-- G-c (guards outside the heap and the reservation): go. 760 faults and
-  stores beside the guard a frame, nearly all in other placeholders (59 +
-  701); the guards' share of the refreshes 1.06 ms. The arena has no faults;
-  its guard share was 1.18 and 0.92 ms in these two runs and 0.84 ms in a
-  third, so the arena's own level is not shown by these runs.
-- G-b (the pool): reopen. 4.89 ms of the submitting thread a frame.
+  0.20, 0.24 and 0.22 ms (0.11, 0.12 and 0.12 ms by MB), against 3.0 ms; the
+  heaviest turning frame refreshes 0.79 MB there (median), against 10 MB.
+  About 1,720 of the submissions' copies and fills a frame lie in that part
+  and are left to the card, with nothing refreshed for them.
+  `VICTORY_PORT_CONSTANTS=1` takes 7.61 ms off the preparing against the
+  census runs and 6.84 ms against the same build's flag-off runs (17.65 and
+  18.00 ms with it), while the world falls to 23.6 and 23.3 frames a second
+  (the submitting thread waits 10 to 11 ms a frame for the card); the share
+  of that saving the 47 MiB part could give is 0.39 ms (0.21 ms by MB).
+- G-c (guards outside the heap and the reservation): go, on faults and
+  stores: 521 a frame, all in other placeholders (48 faults opened and 472
+  stores beside the guard). Opened faults alone are under 100, and the
+  guards' share of the refreshes there is 0.82 ms, under 1.0. The arena has
+  no faults and no stores; its guard share is 0.81, 0.76 and 0.84 ms at 1440
+  and 1.01 ms at 4K against 1.0 ms, so the arena's own level is not shown by
+  these runs (the first round's build read 1.18, 0.92 and 0.84 ms).
+- G-b (the pool): reopen. 4.86, 4.73 and 4.91 ms of the submitting thread a
+  frame (4.53 at 4K), against 2.0 ms: about 200 kernel askings over 1.3 GB
+  and about 7,970 refresh steps a frame, 7,030 of them known to copy nothing.
 
-The second round's one run so far is a smoke run (150 s at 1440, the census
-on; the opening cutscene: the bench's window is not reached, so no gate and
-no cost is read from it). It starts and reaches the world; the layout is as
-the title asks, with nothing left unkept; the four sum checks hold within
-0.02 % (guard faults 319.45 against 319.46, blocks made read-only 508.81
-against 508.84, kernel askings 228.34 against 228.38, MB refreshed 55.79
-against 55.79); the shared times cover the refreshes' 12.22 ms whole. With a
-crossing step's time shared by bytes the 47 MiB part takes 0.31 ms of the
-submitting thread's refreshes and the cached part 1.17 ms (the first
-round's smoke run of the same scene, read the same way: 0.006 and 0.002 ms).
+Known limits of these times (the counts and bytes do not depend on them):
+- A thread that waits for a long copy's parts takes other work from the
+  threads' shared queue, which can be the rest of the flush it is in. Refresh
+  steps then run inside another step on one thread; the census keeps one
+  step per thread, so the outer step loses the bytes and guard time it had
+  noted and its time holds the inner steps' time too. How often this happens
+  is not counted. It touches the rows with long copies (heap, cached,
+  arena) and takes from the rows with short ones (pool); no gate above is
+  near enough to its threshold to turn on it except the arena's own level.
+- A window's first reading of the counters and the census's work in the
+  submissions' copies and fills (about 10,000 a frame) lie inside the times
+  the frame line reports; they are part of the 0.8 ms above.
+- The census's tests need `--features diagnostics`.
+
+The first round's build (aabdcaa5) booked a step's time at its first byte,
+which left the write-combined and cached parts almost none of the refreshes'
+time (0.06 and 2.04 ms; 0.12 and 2.71 by MB), and cost 2.45 ms of the
+submitting thread a frame; its gates read the same three verdicts.
 
 ## The page file, and what happens when the game closes
 

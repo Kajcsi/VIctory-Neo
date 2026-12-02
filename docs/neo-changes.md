@@ -1453,33 +1453,33 @@ profiler, and A/B switches that flip while the game runs.
     (by its range's bytes when it copied nothing). After
     SandBar-developer/VIctory-SandBar 77722f79 (refreshes and guards by
     region) and d8275266 (the copy counter), GPL-3.0: the ideas only.
-    **Measured**, first round (build aabdcaa5, standing at 1440 in the
-    bench's window, two runs each way; numbers in `docs/memory.md`): every
-    sum check within 0.1 % (guard faults, blocks made read-only, kernel
-    askings, MB refreshed); the shared times cover the frame line's
-    refreshes whole, 86 % of the submission's asking and 75 % of "for copies
-    in the card's memory". It cost 2.45 ms of the submitting thread's
-    preparing a frame (27.4 against 24.95 ms) and about 2.6 frames a second.
-    Gates: G-d no (the 47 MiB part 0.06 ms of the submitting thread, 0.12 ms
-    by MB, against 3.0; `VICTORY_PORT_CONSTANTS=1` took 9.75 ms off against
-    the census runs, 7.30 ms against the flag-off runs), G-c go (760 faults
-    and stores a frame in other placeholders; the arena's own level not
-    shown), G-b reopen (the pool 4.89 ms). That round booked a step's time
-    at its first byte, which left the write-combined and cached parts almost
-    none of the refreshes' time, and counted the 18,000 runs a frame sent up
-    from the cached part inside the time it shares. The second round (this
-    entry's code) shares a crossing step's time by bytes, reads the clock
-    before it counts sends and passes, classifies a copy at once when it lies
-    in one region, changes the layout only on a release (not a decommit),
-    asks Windows about an "elsewhere" bucket once a run, and keeps up to 16
-    heaps. **Smoke run** of the second round (150 s at 1440, DLSS performance, the
-    census on; the opening cutscene, so the bench's window is not reached and
-    neither a gate nor the census's cost is read from it): it starts and
-    reaches the world; the layout is as the title asks (185 MiB, parts 10 /
-    1 / 27 / 47 / 100 MiB "as the title asked", a heap of 38 MiB over the
-    lead, a pool of 2,199 MiB, an arena of 24 GiB, nothing left unkept); the
-    four sum checks hold within 0.02 %; the 47 MiB part now takes 0.31 ms of
-    the submitting thread's refreshes and the cached part 1.17 ms (0.006 and
-    0.002 ms in the first round's smoke run). The second round's bench
-    numbers and its own cost are not measured yet. A release build has none
-    of it (the text "region census" is not in its executable).
+    **Measured** (build 688645ee, standing at 1440 in the bench's window,
+    three runs with the census on and three with it off; numbers in
+    `docs/memory.md`): every sum check within 0.1 % (guard faults, blocks
+    made read-only, kernel askings, MB refreshed); the shared times cover
+    the frame line's refreshes whole, 86 % of the submission's asking and
+    58 % of "for copies in the card's memory" (1.9 ms a frame of that part
+    is neither sends nor passes and is in no region's row). It costs 0.8 ms
+    of the submitting thread's preparing a frame (25.4 against 24.7 ms).
+    The layout is as the title asks (185 MiB, parts 10 / 1 / 27 / 47 /
+    100 MiB "as the title asked", a heap of 38 MiB over the lead, a pool of
+    2,199 MiB, an arena of 24 GiB, nothing left unkept). Gates: G-d no (the
+    47 MiB part 0.20 to 0.24 ms of the submitting thread, 0.11 to 0.12 ms
+    by MB, against 3.0; 0.79 MB in the heaviest turning frame against 10;
+    `VICTORY_PORT_CONSTANTS=1` takes 7.61 ms off against the census runs,
+    6.84 ms against the flag-off runs, and the world falls to 23 frames a
+    second with it), G-c go (521 faults and stores a frame in other
+    placeholders; the arena has none, and its guard share of 0.76 to
+    0.84 ms at 1440 and 1.01 ms at 4K against 1.0 does not show the arena's
+    own level), G-b reopen (the pool 4.73 to 4.91 ms). Known limit: refresh
+    steps can run inside another step on one thread (a thread waiting for a
+    long copy's parts takes other work from the shared queue); the census
+    keeps one step per thread, so the outer step's time then holds the inner
+    steps' and its bytes and guard time are lost. It is not counted how
+    often; the counts and bytes do not depend on it, the times of the rows
+    with long copies do. The first round's build (aabdcaa5) booked a step's
+    time at its first byte and cost 2.45 ms a frame; it read the same three
+    verdicts. A release build has none of it (the text "region census" is
+    not in its executable; 36.8 and 36.5 frames a second against main's
+    35.6 and 36.4, and the picture within main's own run-to-run difference).
+    The census's tests need `--features diagnostics`.
