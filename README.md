@@ -28,7 +28,7 @@ change in the game, and keeps what holds.
 | **Input** | A controller, or keyboard and mouse: the mouse aims the camera directly (no stick in between), a PC key layout, and the game's prompts show the keys you press. |
 | **Needs** | Windows 10 or 11, a Direct3D 12 card with mesh shaders (measured on NVIDIA RTX; AMD runs, with less attention) and an SSD. **A card with 8 GB works** on the Series S profile (measured by the owners of an RTX 4060 Ti and a Radeon RX 6600). **32 GB of RAM runs the heaviest settings at full speed** (on a stand-in). **16 GB is not enough yet**: a real 16 GB PC ends after a few minutes of chapter 1 whatever its page file, at Windows' limit on the memory a card shares with the PC. [What it needs](#what-it-needs) has the numbers. |
 | **Memory** | Once a scene has loaded the game holds **6 to 16 GB** in memory where it held 40 (about 11 GB of it is the title's own, as on the console): what it does not touch is handed back to Windows, by its size and at once when the PC runs short. On by default on every PC; `--keep-memory` turns it off. All of it goes back the moment the game closes. [docs/memory.md](docs/memory.md). |
-| **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, some of the title's pipelines never made, title cards under frame generation, dark screens, late frames when the camera swings, a PC with 16 GB. |
+| **Not right yet** | [The list](#what-is-not-right-yet): no ray tracing, title cards under frame generation, dark screens, late frames when the camera swings, a PC with 16 GB. |
 
 ## Quick start
 
@@ -520,15 +520,15 @@ windows smaller is the open work there; two quick ways were measured on
   room is then lit as it should be, at 28 to 31 frames a second where the
   estimate runs 42, and 13 to 24 where it runs 34 (Series S, DLSS Quality,
   on the build of 28 November).
-- **Some of the title's pipelines are never made.** The title loads 29 of
-  its pipelines (16 for drawing, 13 for compute) through two device methods
-  of the console's that the layer does not implement yet
-  (`DeserializeGraphicsPipelineStateX` and `DeserializeComputePipelineStateX`),
-  and goes without them; and about 300 to 500 draws a frame are left out
-  for want of a host pipeline, after a full preload too. Owners see geometry
-  and effects missing in the prison and the town
-  ([issue 44](https://github.com/KyleS98/VIctory-Neo/issues/44)). Which of
-  the picture each accounts for is not established yet.
+- **The pipelines the console compiled are not loaded, and nothing is
+  missing for it.** The title first asks for pipelines the console's driver
+  compiled (`DeserializeGraphicsPipelineStateX` and
+  `DeserializeComputePipelineStateX`); the layer refuses them, and the title
+  makes each one from its shaders instead (counted in the cell: 2,048
+  refused compute, 2,100 made; then 50,467 graphics made). The about 980
+  draws a frame the frame line shows as dropped are the ray-tracing passes
+  above, left out on purpose
+  ([issue 44](https://github.com/KyleS98/VIctory-Neo/issues/44)).
 - **A room is dark while no window is in the picture.** The estimate works
   from what the picture shows: with the window behind the camera the room
   gets little light, and it brightens when the camera turns.
