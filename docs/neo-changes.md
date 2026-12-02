@@ -1308,3 +1308,30 @@ profiler, and A/B switches that flip while the game runs.
     **Not known:** that issue 42 is this (its log will say: the `memory`
     line at the start); and how a real page file grows under this asking:
     it was emulated, not done to this PC's own page file, which has room.
+
+44. **A package copied in part is named at the start, not a crash** (1
+    December; issue 45). The game stopped 0.2 s in with 0x80000003 at
+    +0x1ce6e13, the title's own check that an archive it opens at its
+    start is there; the log said nothing of why, only "title 00000000".
+    **Reproduced** with a folder of links to this PC's package without
+    `anim.rpf` and `MicrosoftGame.Config` (the package itself untouched):
+    the same exception, at the same address, through the same eleven
+    frames as the report. Without only the manifest the game played on
+    (title id 00000000, its saves in a folder of that name), so the
+    archive is what stops it. The title looks for its archives through a
+    call the layer passes to Windows, so nothing was logged for it.
+    - **The package's layout is checked at the start.** The packaging
+      tool leaves `layout_*.xml` next to the executable; it lists every
+      file of the package (104 for build 1.0.2.1, all present here). The
+      ones not there are named in a `package` line, and when an archive
+      (`.rpf`) is among them the start stops with that message instead of
+      the crash: "the game's package is incomplete: 2 of the 104 files the
+      package's layout lists are not in ...: anim.rpf, MicrosoftGame.Config
+      ...". `--set VICTORY_PACKAGE_CHECK=0` runs it anyway. Without a
+      layout file nothing is checked.
+    - **A missing or unreadable `MicrosoftGame.config` is said** in a
+      `manifest` line (the title then runs as 00000000), and the file is
+      read as UTF-16 too when it has that byte-order mark.
+    **Tested:** the copy without the two files stops at the start with the
+    message (before: the crash); this PC's whole package starts as before
+    (no new line, two minutes of play with the 1440p line).

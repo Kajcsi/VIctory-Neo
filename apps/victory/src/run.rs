@@ -279,8 +279,45 @@ pub fn run(
     let wanted = |dll: &str| title_dll(&resolver.host, dll);
     let title_dir = exe.parent().unwrap_or(Path::new("."));
     // A missing manifest leaves id 0 and no storage quota.
-    let manifest =
-        std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
+    let manifest = std::fs::read(title_dir.join("MicrosoftGame.config"))
+        .map(|bytes| manifest_text(&bytes))
+        .unwrap_or_default();
+    // A package copied in part: the game stops 0.2 s in at its first archive
+    // that is not there, at a breakpoint that says nothing (issue 45: no
+    // anim.rpf and no MicrosoftGame.config). The package's own layout lists
+    // every file it has; say which are missing, and stop if an archive is.
+    if let Some(check) = package_check(title_dir) {
+        let (listed, missing) = check;
+        if !missing.is_empty() {
+            let message = format!(
+                "{} of the {listed} files the package's layout lists {} not in {}: {}. \
+                 The game stops at its start without its archives (.rpf): copy the whole \
+                 package again, every file and folder of it, next to the executable",
+                missing.len(),
+                if missing.len() == 1 { "is" } else { "are" },
+                title_dir.display(),
+                missing.join(", ")
+            );
+            println!("package        {message}");
+            let archive = missing
+                .iter()
+                .any(|f| f.to_ascii_lowercase().ends_with(".rpf"));
+            if execute && archive && std::env::var("VICTORY_PACKAGE_CHECK").as_deref() != Ok("0") {
+                anyhow::bail!(
+                    "the game's package is incomplete: {message} (`--set VICTORY_PACKAGE_CHECK=0` \
+                     runs it anyway)"
+                );
+            }
+        }
+    }
+    if manifest.is_empty() {
+        let message = format!(
+            "MicrosoftGame.config is not in {} or could not be read: the title runs as id \
+             00000000, with its saves in a folder of that name. A package copied in full has it",
+            title_dir.display()
+        );
+        println!("manifest       {message}");
+    }
     let title = victory_hle::runtime::Title::from_manifest(&manifest);
     let storage = cfg.data_subdir(&format!("{:08X}/storage", title.id))?;
     println!(
@@ -764,6 +801,77 @@ fn absent_title_dlls(
     absent
 }
 
+/// The manifest's text: UTF-8 (with or without its mark), or UTF-16 with a
+/// byte-order mark, which some tools write the package's files in.
+#[cfg(any(windows, test))]
+fn manifest_text(bytes: &[u8]) -> String {
+    let utf16 = |rest: &[u8], word: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|c| word([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// The files a package layout (`layout_*.xml`, written by the packaging
+/// tool next to the executable) puts into the package, as paths relative
+/// to its folder. Entries with wildcards are left out.
+#[cfg(any(windows, test))]
+fn layout_files(layout: &str) -> Vec<String> {
+    let attribute = |tag: &str, name: &str| {
+        let at = tag.find(&format!("{name}=\""))? + name.len() + 2;
+        let end = tag[at..].find('"')?;
+        Some(tag[at..at + end].to_owned())
+    };
+    let mut files = Vec::new();
+    for piece in layout.split("<FileGroup").skip(1) {
+        let tag = &piece[..piece.find('>').unwrap_or(piece.len())];
+        let Some(include) = attribute(tag, "Include") else {
+            continue;
+        };
+        if include.contains(['*', '?']) {
+            continue;
+        }
+        let folder = attribute(tag, "DestinationPath").unwrap_or_default();
+        let folder = folder.trim_matches(['\\', '/', '.']);
+        files.push(if folder.is_empty() {
+            include
+        } else {
+            format!("{folder}\\{include}")
+        });
+    }
+    files
+}
+
+/// `(files listed, files missing)` by the package layouts in `dir`; `None`
+/// when there is no layout to go by.
+#[cfg(any(windows, test))]
+fn package_check(dir: &Path) -> Option<(usize, Vec<String>)> {
+    let mut listed = Vec::new();
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with("layout_") && name.ends_with(".xml") {
+            let bytes = std::fs::read(entry.path()).ok()?;
+            listed.extend(layout_files(&manifest_text(&bytes)));
+        }
+    }
+    if listed.is_empty() {
+        return None;
+    }
+    listed.sort_by_key(|f| f.to_ascii_lowercase());
+    listed.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    let missing = listed
+        .iter()
+        .filter(|f| !dir.join(f.replace('\\', std::path::MAIN_SEPARATOR_STR)).exists())
+        .cloned()
+        .collect();
+    Some((listed.len(), missing))
+}
+
 /// Title DLLs the title loads itself (`LoadLibrary`) that nothing imports,
 /// e.g. The title's upscaler behind its FidelityFX loader.
 #[cfg(windows)]
@@ -888,6 +996,60 @@ impl LoaderLock {
             self.free.notify_one();
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod package_tests {
+    use super::{layout_files, manifest_text, package_check};
+
+    const LAYOUT: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<Package>
+  <Chunk Id="1000">
+    <FileGroup SourcePath=".\" DestinationPath="\" Include="MicrosoftGame.Config" />
+    <FileGroup SourcePath=".\" DestinationPath="\" Include="anim.rpf" />
+    <FileGroup Include="*.png" SourcePath=".\" DestinationPath="\" />
+  </Chunk>
+  <Chunk Id="1001">
+    <FileGroup DestinationPath="\data\ttdb\maps\" SourcePath=".\..\" Include="city.rpf"/>
+  </Chunk>
+</Package>"#;
+
+    #[test]
+    fn a_layout_lists_its_files_with_their_folders() {
+        assert_eq!(
+            layout_files(LAYOUT),
+            ["MicrosoftGame.Config", "anim.rpf", "data\\ttdb\\maps\\city.rpf"]
+        );
+    }
+
+    #[test]
+    fn a_manifest_reads_as_utf8_or_utf16() {
+        let text = "<Game><TitleId>7952987A</TitleId></Game>";
+        let mut utf8 = vec![0xEF, 0xBB, 0xBF];
+        utf8.extend_from_slice(text.as_bytes());
+        let mut utf16 = vec![0xFF, 0xFE];
+        utf16.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        let mut big = vec![0xFE, 0xFF];
+        big.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+        for bytes in [text.as_bytes().to_vec(), utf8, utf16, big] {
+            assert_eq!(manifest_text(&bytes), text);
+        }
+    }
+
+    #[test]
+    fn the_files_a_package_lacks_are_named() {
+        let dir = std::env::temp_dir().join(format!("victory-package-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data").join("ttdb").join("maps")).unwrap();
+        assert_eq!(package_check(&dir), None);
+        std::fs::write(dir.join("layout_1_xs.xml"), LAYOUT).unwrap();
+        std::fs::write(dir.join("MicrosoftGame.Config"), "").unwrap();
+        std::fs::write(dir.join("data").join("ttdb").join("maps").join("city.rpf"), "").unwrap();
+        assert_eq!(package_check(&dir), Some((3, vec!["anim.rpf".to_owned()])));
+        std::fs::write(dir.join("anim.rpf"), "").unwrap();
+        assert_eq!(package_check(&dir), Some((3, vec![])));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
