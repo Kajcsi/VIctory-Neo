@@ -122,8 +122,8 @@ run is in the table for that reason.
   translated in 57 s (196 do not translate), the preload done in 1.0 min; the pipeline book was still empty, so no
   pipelines were made from it. The shader cache (`cache-sandbar`) holds 1.3 GB after it.
 - **The game after it**: DLSS Super Resolution loaded from the same NVIDIA files Neo uses (frame generation off), the
-  card pools made, the adapter line an RTX 3090 Ti as in Neo's. The game was stopped by the memory guard (1,500 MB) at the
-  title screen: the working set had grown to 41,419 MB and the PC's free memory fell to 755 MB.
+  card pools made, the adapter line an RTX 3090 Ti as in Neo's. The game was stopped by the memory guard (1,500 MB)
+  at the title screen: the working set had grown to 41,419 MB and the PC's free memory fell to 755 MB.
 - **Smoke run** (`SECS=180 bash bench.sh sandbar=sandbar-e8d65e5a stand1440 sb_smoke`, guard 600 MB): the same, a
   little later: during the world's load (10 draws a frame, 4 frames a second) the working set grew by about 3.8 GB
   every 6 s to 42,156 MB, the free memory fell from 2,435 to 210 MB in 6 s, and the guard stopped it. No first-chance
