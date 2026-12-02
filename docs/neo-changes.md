@@ -1413,5 +1413,7 @@ profiler, and A/B switches that flip while the game runs.
     the cutscene's (Neo, 8 cores: 11 of 3,088 frames in the window against
     165 of 4,647 with the old one). SandBar starts and preloads (25,789
     shaders in a minute) but is stopped by the memory guard before the world
-    on this PC (working set over 42 GB with 42 GB free); the timed table is
-    not run yet.
+    on this PC (working set over 42 GB with 42 GB free, twice), so it is
+    recorded as not measurable here and its ideas are judged by porting them
+    into Neo behind switches; the timed table of Neo and Mandy is not run
+    yet.

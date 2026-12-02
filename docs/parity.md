@@ -2,16 +2,17 @@
 
 One command per row, the same scenes, the same checks before each run and one summary line after it, so that a later
 change is judged against a table with a known spread and not against a single run taken by hand. This page says how
-the table is made and what is in it so far. **The harness is built and checked; the timed queue has not been run yet,
-so the table's cells are empty except where said. SandBar does not reach the world on this PC under the harness's
-memory guard (below).**
+the table is made and what is in it so far. **The harness is built and checked for Neo and Mandy; the timed queue
+has not been run yet, so the table's cells are empty except where said. SandBar is not measurable on this PC: its
+working set grows past 42 GB during the cell's load and the memory guard stopped it both times (below). Its ideas are
+judged instead by porting them into Neo behind switches, each measured with this bench.**
 
 ## The PC
 
 Ryzen 9 9950X3D (16 cores in two dies), GeForce RTX 3090 Ti 24 GB (driver 616.92; the PC has two of these cards, and
 the runs use the one the monitor is on, named in each run's adapter line: Neo and SandBar name the same card), 64 GB
-RAM, Windows 11 build 26200. Free memory before a run was 38 to 42 GB: about 20 GB of the RAM is in use by other
-programs on this PC. SandBar's card pools (resizable BAR, the card's memory mapped for the CPU) are made on this PC:
+RAM, Windows 11 build 26200. Free memory before a run was 38 to 42 GB: the PC's other programs hold about 12.5 GB of
+working sets, and the kernel's and drivers' pools about 9 GB more. SandBar's card pools (resizable BAR, the card's memory mapped for the CPU) are made on this PC:
 its log shows its 47 MB card part mapped at the first try.
 
 ## The builds
@@ -115,10 +116,19 @@ scripts' setting), 600 MB for SandBar (the line earlier runs here used), because
   exception, no "No NVIDIA files" line, nothing written outside its own folders.
 - Neo's working set at the same point grows to about 40,100 MB and stops there with about 2,200 MB of the PC's
   memory still free. SandBar's own account is 18.5 GB of RAM on a 32 GB PC: Windows takes the working set back
-  under pressure there. Whether it would on this PC before the free memory ran out was not tried: that needs the
-  guard off, or the 20 GB the PC's other programs hold freed, a decision for the PC's owner.
+  under pressure there.
 
-So **the harness runs Neo and Mandy and starts SandBar, but no SandBar row can be measured on this PC as it stands.**
+**Decision: SandBar is not measurable on this PC, and is not run again.** Twice its working set passed 42 GB during
+the load, and the memory guard stopped it at 1,500 MB and at 600 MB free. Closing programs would not make the room:
+of the roughly 22 GB the rest of the PC holds, about 9 GB are the kernel's and drivers' pools, and the rest are
+working sets of about 12.5 GB that would not all go. A run with the guard off would page, and a paging run does not
+give frame rates that can stand beside the others. SandBar's ideas (card pools mapped for the CPU, one write-watch
+sweep and one batched upload a submission, descriptor heaps tracked by hooks, the title a frame ahead) are judged
+instead by porting them into Neo behind switches, off by default, and measuring each with this bench against Neo
+with the switch off. `sandbartest.sh` and the SandBar column of `bench.sh` stay in `victory-tools` for a PC with
+more memory.
+
+So **the harness runs Neo and Mandy; it starts SandBar, but no SandBar row can be measured on this PC.**
 For Neo: one short check of the harness, 150 s (`bp_smoke_n1440`): it started, drew the world from 64 s and ran to its
 timeout with no first-chance exception, peak working set 40,124 MB, the card's memory in use at most 15,251 MB; not
 valid by design (it ends before its window closes).
@@ -127,10 +137,10 @@ valid by design (it ends before its window closes).
 
 | Scene | Neo (9ad502e1) | SandBar (e8d65e5a) | Mandy (99a29d10e) |
 |---|---|---|---|
-| stand1440 | not measured yet | does not reach the world under the memory guard | not measured yet |
-| stand4k | not measured yet | not measured (as above) | not available |
-| stand1440c8 | not measured yet | not measured (as above) | not measured yet |
-| walk | not measured yet | not measured (as above) | not available |
+| stand1440 | not measured yet | not measurable on this PC (memory guard, twice, before the world) | not measured yet |
+| stand4k | not measured yet | not measurable on this PC | not available |
+| stand1440c8 | not measured yet | not measurable on this PC | not measured yet |
+| walk | not measured yet | not measurable on this PC | not available |
 
 ### Earlier runs read the same way (for reference only)
 
@@ -149,13 +159,15 @@ are not the table. Single runs each, 220 to 240 s long.
 
 ## Run-to-run spread
 
-Not measured in this round: the queue has two stand1440 runs of Neo and two of SandBar for it. From earlier work on
+Not measured in this round: the queue has two stand1440 runs of Neo for it. From earlier work on
 this PC, two runs of one build differ by 0.4 to 1 frame a second at the median and more at the 25th percentile, so
 **differences under about 1 frame a second between single runs are not differences**.
 
 ## What is not like for like
 
 - Mandy runs without DLSS (the title's own upscaler), with no 4K output and no walk, and its build has diagnostics in it.
+For a SandBar row on a PC where it can run (none here), these would also hold:
+
 - Neo uses DLSS model K on RTX 20 and 30 cards (about 1.7 ms a frame cheaper at 4K than NVIDIA's default); SandBar
   uses NVIDIA's default model.
 - In the walk, frame generation is on for both, and the memory stack is off for Neo only (as `cell.sh` runs it);
@@ -164,10 +176,10 @@ this PC, two runs of one build differ by 0.4 to 1 frame a second at the median a
   set is not commit, so the card's memory in use is printed beside it.
 - SandBar does not turn off the NVIDIA driver's background work as Neo does; a load stop of half a minute is SandBar as
   shipped and shows in "world at" and in the frames over 50 ms.
-- SandBar runs with a lower memory guard than the other two (600 against 1,500 MB).
+- SandBar's runner uses a lower memory guard than the other two (600 against 1,500 MB).
 
 ## Not measured
 
-Everything in the table above: the 13 timed runs (11 standing, 2 walks) and the Mandy 4K crash record, the picture
-comparisons between runs, and the run-to-run spread. SandBar's second preload (pipelines from its book, made outside
-the timed runs) was not run: its book holds only what the two short starts made.
+Everything in the table above: the timed runs of Neo and Mandy (6 standing: Neo 1440 twice, 4K and 8 cores, Mandy 1440 and 8 cores; Neo's walk) and the Mandy 4K crash record,
+the picture comparisons between runs, and the run-to-run spread. SandBar: no row, by the decision above; it was not
+run again after its two stops, and its second preload (pipelines from its book) was not run either.
