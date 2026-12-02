@@ -11512,6 +11512,20 @@ impl Meter {
                     per_frame(5),
                     per_frame(6) / 1e3
                 );
+                let [card_copies, card_most, mapped, mapped_most] = crate::shadow::window_card_bytes();
+                let uncounted = host()
+                    .and_then(|h| h.video_memory())
+                    .map_or(0, |[budget, ..]| crate::shadow::window_mapped_uncounted(budget));
+                tracing::info!(
+                    "windows of title memory on the card: {} MB in card copies (of at most {} MB), {} MB in card \
+                     memory the CPU maps (of at most {} MB; {} MB of it over the texture queue's line, not counted \
+                     by the queue)",
+                    card_copies >> 20,
+                    card_most >> 20,
+                    mapped >> 20,
+                    mapped_most >> 20,
+                    uncounted >> 20
+                );
             }
             let [raw_srv, raw_uav] = crate::descriptor::host::raw_view_counts();
             tracing::info!(

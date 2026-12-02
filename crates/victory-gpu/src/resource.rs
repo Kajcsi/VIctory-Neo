@@ -2090,7 +2090,11 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
             // line. The 72% setting is unchanged; this only reserves headroom
             // inside it.
             let line = room_line(budget).saturating_sub(face_headroom_bytes());
-            used.saturating_sub(crate::pool::texture_room()) + crate::shadow::card_room_kept() + targets_room_kept()
+            // Windows in card memory the CPU maps have room of their own over
+            // the line (`crate::shadow::window_mapped_uncounted`).
+            used.saturating_sub(crate::pool::texture_room() + crate::shadow::window_mapped_uncounted(budget))
+                + crate::shadow::card_room_kept()
+                + targets_room_kept()
                 < line
         }
         None => filled < WITHOUT_BUDGET,
@@ -2128,8 +2132,10 @@ pub(crate) fn room_for_first_upload(memory: Option<[u64; 4]>, reserve: u64) -> b
     // subtracted from `used` below, and are what a placed texture takes before
     // a new block is asked for (pool.rs `texture_room`).
     let free_blocks = crate::pool::texture_room();
-    let counted = memory.map_or(0, |[_, used, ..]| {
-        used.saturating_sub(free_blocks) + crate::shadow::card_room_kept() + targets_room_kept()
+    let counted = memory.map_or(0, |[budget, used, ..]| {
+        used.saturating_sub(free_blocks + crate::shadow::window_mapped_uncounted(budget))
+            + crate::shadow::card_room_kept()
+            + targets_room_kept()
     });
     let why = first_upload_decision(
         memory,
@@ -2268,8 +2274,10 @@ fn first_upload_decision(
 pub(crate) fn first_upload_headroom(memory: Option<[u64; 4]>, reserve: u64) -> u64 {
     let filled = KINDS[1].load(std::sync::atomic::Ordering::Relaxed) + crate::tiles::given_total();
     let free_blocks = crate::pool::texture_room();
-    let counted = memory.map_or(0, |[_, used, ..]| {
-        used.saturating_sub(free_blocks) + crate::shadow::card_room_kept() + targets_room_kept()
+    let counted = memory.map_or(0, |[budget, used, ..]| {
+        used.saturating_sub(free_blocks + crate::shadow::window_mapped_uncounted(budget))
+            + crate::shadow::card_room_kept()
+            + targets_room_kept()
     });
     first_upload_headroom_from(memory, reserve, first_upload_allowance_mb(), filled, counted, free_blocks)
 }
@@ -2893,7 +2901,7 @@ pub(crate) fn let_go_idle() {
         // A flush takes every copy idle that long, whatever the line says.
         _ if flush != 0 => (flush_idle_ms(flush).0, u64::MAX),
         Some([budget, used, ..]) if keep => {
-            let used = used.saturating_sub(crate::pool::texture_room())
+            let used = used.saturating_sub(crate::pool::texture_room() + crate::shadow::window_mapped_uncounted(budget))
                 + crate::shadow::card_room_kept()
                 + targets_room_kept();
             crate::host::vram_keep_below(budget, used, room_line(budget))

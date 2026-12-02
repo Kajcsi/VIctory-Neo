@@ -607,8 +607,9 @@ fn window_card_for(size: u64) -> Option<ID3D12Resource> {
 /// captured frame the lists take 26 ms of the card instead of 29, the frame 32
 /// instead of 36; filling them costs the CPU what it did.
 ///
-/// Windows go there while a fifth of the card's budget is free, as with
-/// [`window_room_for`], which this comes before.
+/// Windows go there while the card's use stays under [`window_mapped_line`]
+/// (a fifth of the budget free unless `VICTORY_WINDOWS_BAR_PERCENT` says
+/// another), as with [`window_room_for`], which this comes before.
 fn window_mapped_most() -> u64 {
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MOST.get_or_init(|| {
@@ -619,6 +620,69 @@ fn window_mapped_most() -> u64 {
 /// Bytes alive of windows in card memory the CPU maps.
 static WINDOW_MAPPED_BYTES: AtomicU64 = AtomicU64::new(0);
 
+/// The share of the card's budget, in percent, up to which windows go to card
+/// memory the CPU maps ([`window_mapped_for`]): 80 unless
+/// `VICTORY_WINDOWS_BAR_PERCENT` says another (50 to 95).
+///
+/// Windows and textures took the same room before: both stop at the texture
+/// queue's line ([`crate::resource::room_line`], 80 % with frame generation),
+/// and the textures fill it within the first minutes. In a run on a 24 GB
+/// card (budget 22.1 to 23.4 GB, 2026-12-02 neo7) the windows got their
+/// 1,024 MB of card copies while the world loaded, then 7.4 GB of them lay in
+/// the PC's memory for the rest of the run, read by every draw over the bus,
+/// while the card's use stood at 17.8 GB of the budget, 4.3 GB under it.
+/// Over the queue's line, up to this one, windows have room of their own: the
+/// queue does not count their bytes there ([`window_mapped_uncounted`]), so
+/// the textures keep all they had.
+fn window_mapped_percent() -> u64 {
+    static PERCENT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *PERCENT.get_or_init(|| {
+        let percent = std::env::var("VICTORY_WINDOWS_BAR_PERCENT")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map_or(80, |percent| percent.clamp(50, 95));
+        if window_mapped_most() != 0 {
+            tracing::info!(
+                windows_bar_mb = window_mapped_most() >> 20,
+                percent,
+                "windows in card memory the CPU maps, up to this share of the card's budget"
+            );
+        }
+        percent
+    })
+}
+
+/// The card's use, in bytes of a budget of `budget`, under which windows go
+/// to card memory the CPU maps ([`window_mapped_percent`]).
+fn window_mapped_line(budget: u64) -> u64 {
+    budget / 100 * window_mapped_percent()
+}
+
+/// The bytes of windows in card memory the CPU maps that the texture queue
+/// does not count as used: at most the room between its line and the
+/// windows' own ([`window_mapped_line`]), none when the windows' line is not
+/// over the queue's (the default). What lies over that room is counted, so
+/// the card's use stays under the windows' line however early they came.
+pub(crate) fn window_mapped_uncounted(budget: u64) -> u64 {
+    let most = window_mapped_most();
+    if most == 0 {
+        return 0;
+    }
+    let room = window_mapped_line(budget).saturating_sub(crate::resource::room_line(budget));
+    WINDOW_MAPPED_BYTES.load(Ordering::Relaxed).min(room)
+}
+
+/// For the log: bytes alive of windows' card copies and their most, and of
+/// windows in card memory the CPU maps and their most.
+pub(crate) fn window_card_bytes() -> [u64; 4] {
+    [
+        WINDOW_CARD_BYTES.load(Ordering::Relaxed),
+        window_card_most(),
+        WINDOW_MAPPED_BYTES.load(Ordering::Relaxed),
+        window_mapped_most(),
+    ]
+}
+
 /// A buffer for a window of `size` bytes in card memory the CPU maps, if it is
 /// to be there ([`window_mapped_most`]).
 fn window_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
@@ -628,7 +692,7 @@ fn window_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
     }
     let host = host()?;
     if let Some([budget, used, ..]) = host.video_memory()
-        && used + size > budget / 10 * 8
+        && used + size > window_mapped_line(budget)
     {
         return None;
     }
