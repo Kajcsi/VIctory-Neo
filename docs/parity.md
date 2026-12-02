@@ -2,8 +2,8 @@
 
 One command per row, the same scenes, the same checks before each run and one summary line after it, so that a later
 change is judged against a table with a known spread and not against a single run taken by hand. This page says how
-the table is made and what is in it so far. **The harness is built and checked for Neo and Mandy; the timed queue
-has not been run yet, so the table's cells are empty except where said. SandBar is not measurable on this PC: its
+the table is made and what is in it so far. **The harness is built and checked for Neo and Mandy, and the timed queue
+of Neo and Mandy was run on 2 December (04:18 to 04:56, every run valid). SandBar is not measurable on this PC: its
 working set grows past 42 GB during the cell's load and the memory guard stopped it both times (below). Its ideas are
 judged instead by porting them into Neo behind switches, each measured with this bench.**
 
@@ -135,12 +135,33 @@ valid by design (it ends before its window closes).
 
 ## The table
 
+World frame rate in the window, median (25th percentile), and the run. Single runs except Neo's stand1440.
+
 | Scene | Neo (9ad502e1) | SandBar (e8d65e5a) | Mandy (99a29d10e) |
 |---|---|---|---|
-| stand1440 | not measured yet | not measurable on this PC (memory guard, twice, before the world) | not measured yet |
-| stand4k | not measured yet | not measurable on this PC | not available |
-| stand1440c8 | not measured yet | not measurable on this PC | not measured yet |
-| walk | not measured yet | not measurable on this PC | not available |
+| stand1440 | 35.6 (35.32) `bp_n1440a`; 36.8 (36.25) `bp_n1440b` | not measurable on this PC (memory guard, twice, before the world) | 33.9 (33.20) `bp_m1440` |
+| stand4k | 30.3 (29.83) `bp_n4k` | not measurable on this PC | not available: `bp_m4k` (60 s, for the record) ended with exit 3 after one first-chance exception `0x80000003` at +0x2219650, the title's breakpoint, before any world frame |
+| stand1440c8 | 34.4 (34.30) `bp_n8c` | not measurable on this PC | 35.4 (35.20) `bp_m8c` |
+| walk | 31.4 (30.62), whole run 31.2 `bp_nwalk` | not measurable on this PC | not available |
+
+Every column, from `python benchsum.py --md` (one row per run; every run lasted to its timeout, no memory guard, no
+first-chance exception except Mandy's 4K record, the walk's window in front at every step):
+
+| Run | Build | Scene | fps median | p25 | Readings | Draws a frame | World at (s) | Over 50 ms (per 1,000 frames) | Over 100 ms | Longest (ms) | Card idle / submit wait (ms) | nvidia-smi busy | Peak working set (MB) | Card memory (MB) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bp_n1440a | Neo | stand1440 | 35.6 | 35.32 | 18 | 4,818 | 69 | 0 (0.0 of 3,240) | 0 | 46.7 | 1.7 / 0.0 | 94 % | 40,566 | 15,916 |
+| bp_n1440b | Neo | stand1440 | 36.8 | 36.25 | 18 | 4,833 | 61 | 0 (0.0 of 3,316) | 0 | 45.9 | 1.1 / 0.0 | 96 % | 40,634 | 16,012 |
+| bp_m1440 | Mandy | stand1440 | 33.9 | 33.20 | 18 | 4,812 | 60 | 1 (0.3 of 3,034) | 0 | 53.4 | 1.6 / 0.0 | 96 % | 30,195 | 13,477 |
+| bp_n4k | Neo | stand4k | 30.3 | 29.83 | 18 | 4,843 | 66 | 67 (24.8 of 2,698) | 0 | 70.7 | 0.2 / 2.5 | 99 % | 40,966 | 17,687 |
+| bp_n8c | Neo | stand1440c8 | 34.4 | 34.30 | 18 | 4,813 | 62 | 18 (5.8 of 3,092) | 0 | 56.3 | 2.9 / 0.0 | 90 % | 41,122 | 15,871 |
+| bp_m8c | Mandy | stand1440c8 | 35.4 | 35.20 | 17 | 4,856 | 63 | 22 (6.9 of 3,181) | 1 | 391.9 | 0.3 / 0.5 | 99 % | 29,907 | 13,269 |
+| bp_nwalk | Neo | walk | 31.4 | 30.62 | 12 | 5,654 | 60 | 55 (28.8 of 1,907) | 1 | 144.0 | 0.7 / 0.5 | 96 % | 41,042 | 17,786 |
+
+Read with the spread below: at 1440 on all 16 cores Neo was ahead of Mandy by 1.7 and 2.9 frames a second in these
+runs; on 8 cores Mandy was ahead by 1.0. Both of Mandy's numbers are single runs, and Mandy's 1440 run on 16 cores
+came out below its own 8-core run and below its 35.0 of 1 December (`mandyC1a`), with the card idle 1.6 ms a frame
+against 0.3 ms, so its 16-core cell is the least certain one in the table. Mandy's working set is about 10.4 GB
+smaller than Neo's and its card memory about 2.5 GB smaller.
 
 ### Earlier runs read the same way (for reference only)
 
@@ -159,9 +180,25 @@ are not the table. Single runs each, 220 to 240 s long.
 
 ## Run-to-run spread
 
-Not measured in this round: the queue has two stand1440 runs of Neo for it. From earlier work on
-this PC, two runs of one build differ by 0.4 to 1 frame a second at the median and more at the 25th percentile, so
-**differences under about 1 frame a second between single runs are not differences**.
+The two stand1440 runs of Neo, the same exe 25 minutes apart: medians 35.6 and 36.8 (1.2 apart), 25th percentiles
+35.32 and 36.25 (0.93 apart), frames over 50 ms 0 and 0, card idle 1.7 and 1.1 ms, peak working set 40,566 and 40,634
+MB. Earlier work on this PC found 0.4 to 1 frame a second between two runs of one build; this pair is a little wider.
+So **differences under about 1.2 frames a second between single runs are not differences**. No SandBar pair exists
+(not measurable here) and no Mandy pair was run.
+
+### Pictures (numbers only)
+
+`picdiff.py` (mean of the last 4 screenshots, 8 x 6 parts, mean absolute difference out of 255):
+
+- Neo against Neo (`bp_n1440a`, `bp_n1440b`): 2.02, no part over 6 levels. This is the noise floor for later items.
+- Neo 1440 on 16 against 8 cores (`bp_n1440b`, `bp_n8c`): 1.16, no part over 6.
+- Mandy against Mandy (`bp_m1440`, `bp_m8c`): 2.88, 5 parts over 6, none over 15.
+- Mandy against Neo (`bp_n1440a`, `bp_m1440`): 8.86, 30 of 48 parts over 6, 1 over 15; Mandy's picture is darker
+  on the whole (mean 67.3 against 74.8). Data, not a pass or fail: Mandy runs the title's own upscaler, not DLSS.
+
+`piccmp.py` against `bp_n1440a` over all 13 screenshots in common also counts the first ones, taken during the
+load and the cutscene, whose timing differs by run: Neo against Neo 20.9 levels a part on average, Mandy 48.5, Neo
+4K 47.1, Neo 8 cores 44.6, Mandy 8 cores 54.8. The last 4 screenshots (`picdiff.py` above) are the comparable ones.
 
 ## What is not like for like
 
@@ -180,6 +217,10 @@ For a SandBar row on a PC where it can run (none here), these would also hold:
 
 ## Not measured
 
-Everything in the table above: the timed runs of Neo and Mandy (6 standing: Neo 1440 twice, 4K and 8 cores, Mandy 1440 and 8 cores; Neo's walk) and the Mandy 4K crash record,
-the picture comparisons between runs, and the run-to-run spread. SandBar: no row, by the decision above; it was not
-run again after its two stops, and its second preload (pipelines from its book) was not run either.
+- SandBar: no row, by the decision above; it was not run again after its two stops, and its second preload
+  (pipelines from its book) was not run either. Its five timed runs of the plan (1440 twice, 4K, walk, 8 cores) were
+  not run.
+- A second run of every cell but Neo's stand1440: all other cells are single runs, Mandy's included, so there is no
+  Mandy run-to-run spread.
+- Mandy's walk (no native mouse aiming) and Mandy at 4K (the title's breakpoint; recorded, not measured).
+- Timing on the card per command (no diagnostics build was run in this queue).

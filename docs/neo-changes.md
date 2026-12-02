@@ -1415,5 +1415,9 @@ profiler, and A/B switches that flip while the game runs.
     shaders in a minute) but is stopped by the memory guard before the world
     on this PC (working set over 42 GB with 42 GB free, twice), so it is
     recorded as not measurable here and its ideas are judged by porting them
-    into Neo behind switches; the timed table of Neo and Mandy is not run
-    yet.
+    into Neo behind switches. The timed table of Neo (9ad502e1) and Mandy
+    was run on 2 December, every run valid: at 1440 Neo 35.6 and 36.8 frames
+    a second (two runs: the spread is 1.2), Mandy 33.9; on 8 cores Neo 34.4,
+    Mandy 35.4; at 4K Neo 30.3 (Mandy has no 4K output); Neo's walk 31.4.
+    Single runs except Neo's 1440, so differences under about 1.2 frames a
+    second between the builds are not differences.
