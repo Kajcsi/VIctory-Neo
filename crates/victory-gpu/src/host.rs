@@ -1199,12 +1199,21 @@ fn create() -> anyhow::Result<Host> {
                 None,
                 None,
             );
-            tracing::info!(
-                ok = set.is_ok(),
-                "the host's background shader work is switched off (on NVIDIA by default: its first task reads a whole \
-                 shader cache file of the driver's under the driver's lock, which held the world's load up for half a \
-                 minute; VICTORY_D3D12_BACKGROUND=1: on)"
-            );
+            match set {
+                Ok(()) => tracing::info!(
+                    ok = true,
+                    "the host's background shader work is switched off (on NVIDIA by default: its first task reads a whole \
+                     shader cache file of the driver's under the driver's lock, which held the world's load up for half a \
+                     minute; VICTORY_D3D12_BACKGROUND=1: on)"
+                ),
+                // Driver 621.24 refuses it (issue 44); 616.92 takes it.
+                Err(e) => tracing::info!(
+                    ok = false,
+                    error = format_args!("{:#010x}", e.code().0),
+                    "the driver did not take the switch of its background shader work: it stays on. If the world's load \
+                     stands still for half a minute, that work reading the driver's shader cache is the likely cause"
+                ),
+            }
         }
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
         // cross-lane code stays in 32-lane halves translated for waves of 32

@@ -1335,3 +1335,32 @@ profiler, and A/B switches that flip while the game runs.
     **Tested:** the copy without the two files stops at the start with the
     message (before: the crash); this PC's whole package starts as before
     (no new line, two minutes of play with the 1440p line).
+
+45. **The two "pipeline creation methods that are not implemented" are
+    said for what they are** (1 December; issue 44). Device methods 0x1c8
+    and 0x218 are `DeserializeGraphicsPipelineStateX` and
+    `DeserializeComputePipelineStateX`: pipelines the console's driver
+    compiled and the title cached. Their warning said "the title goes
+    without this pipeline". **Measured** in the prison cell with the
+    pipelines the title makes counted beside them: every 0x218 call was
+    followed by a compute pipeline made through the creation methods
+    (2,048 calls, 2,100 made); the 0x1c8 calls come as a run of more than
+    8,192 at the world's load, before the title makes its 50,467 graphics
+    pipelines from its shaders. A diagnostics build's reasons for every
+    dropped draw: all of them left out on purpose (ray tracing, and the
+    `VICTORY_LEAVE_OUT` list), apart from one dispatch at the load. So the
+    refusal costs nothing on the screen, and the line now says so at INFO,
+    with the pipelines made so far. Upstream's loading of the compute ones
+    (`VICTORY_DESERIALIZE_COMPUTE`) made the scene grey, so the title's own
+    path is kept.
+    - **The frame line counts the structure builder's stages as left out
+      on purpose.** The 340 to 350 draws a frame "dropped without a host
+      pipeline" were all stages of the ray-tracing structure builder, which
+      is off; the line now reads "976 of all these left out on purpose"
+      where it read 633, and the two left are the `VICTORY_LEAVE_OUT` ones.
+    - **A driver that refuses to switch its background shader work off
+      says so**, with its error code (driver 621.24 did, in issue 44;
+      616.92 here takes it).
+    **Tested** in the cell against `main` (c97b1d86), one run each, the
+    1440p line: 33.3 to 33.9 frames a second against 33.1 to 34.0, the new
+    lines in the log, no others changed.

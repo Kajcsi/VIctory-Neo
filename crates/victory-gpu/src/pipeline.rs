@@ -568,6 +568,11 @@ pub(crate) fn take_left_out() -> u64 {
     make::take_left_out()
 }
 
+/// See `make::note_left_out`.
+pub(crate) fn note_left_out() {
+    make::note_left_out();
+}
+
 /// Draws and dispatches dropped since the last [`take_drops`], by reason
 /// (diagnostics).
 #[cfg(all(windows, feature = "diagnostics"))]
@@ -722,6 +727,17 @@ fn hand_out(
     object::hand_out(PIPELINE, pipeline, iid, &PIPELINE_IIDS, out)
 }
 
+/// Pipelines the title had made through the device's creation methods
+/// since the start: graphics (plain descriptions and streams), compute.
+/// Said next to the console-cached ones it asks for first
+/// (`crate::device::unknown_pipeline`).
+pub(crate) static MADE: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+fn made(compute: bool) {
+    MADE[usize::from(compute)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Device method.
 pub(crate) extern "system" fn create_graphics(
     _: This,
@@ -733,6 +749,7 @@ pub(crate) extern "system" fn create_graphics(
     let Some(desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
     };
+    made(false);
     let stages = GRAPHICS_STAGES.iter().zip(&desc.stages);
     let shaders = stages.filter_map(|(s, c)| copy(s, c)).collect();
     hand_out(
@@ -755,6 +772,7 @@ pub(crate) extern "system" fn create_compute(
     let Some(desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
     };
+    made(true);
     hand_out(
         copy("compute", &desc.stage).into_iter().collect(),
         #[cfg(windows)]
@@ -831,6 +849,7 @@ pub(crate) extern "system" fn create_stream(
         return E_INVALIDARG;
     }
     let mut shaders = Vec::new();
+    made(false);
     #[cfg(windows)]
     let mut graphics = host::GraphicsState::default();
     let mut at = 0;

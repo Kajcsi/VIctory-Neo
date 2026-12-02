@@ -450,6 +450,12 @@ static WAITING: AtomicU64 = AtomicU64::new(0);
 /// purpose ([`left_out`]), since the last [`take_left_out`].
 static LEFT_OUT: AtomicU64 = AtomicU64::new(0);
 
+/// Counts one draw or dispatch left out on purpose elsewhere (a stage of
+/// the ray-tracing structure builder while it is off), for the frame line.
+pub(crate) fn note_left_out() {
+    LEFT_OUT.fetch_add(1, Ordering::Relaxed);
+}
+
 /// See [`LEFT_OUT`] (for the frame line).
 pub(crate) fn take_left_out() -> u64 {
     LEFT_OUT.swap(0, Ordering::Relaxed)
