@@ -1609,6 +1609,12 @@ fn evaluate(host: &crate::host::HostList, up: &Upscale, id: u64) -> bool {
             && (i != REACTIVE || plan.asked.reactive)
             && (i != EXPOSURE || camera.flags & plan::FFX_AUTO_EXPOSURE == 0)
     };
+    // Timing runs (VICTORY_GPU_TIMING) bill each stretch of the list to the
+    // last noted command before it: without these notes DLSS's own time was
+    // billed to the depth of field's composite drawn before it (1.7 to 3.6 ms
+    // that were DLSS's, 2 December 2026).
+    #[cfg(feature = "diagnostics")]
+    host.note_op(|| "dlss inputs".to_owned());
     let mut textures: Textures = Default::default();
     for i in [COLOUR, DEPTH, MOTION, EXPOSURE, REACTIVE, OUTPUT] {
         if !used(i) {
@@ -1627,7 +1633,12 @@ fn evaluate(host: &crate::host::HostList, up: &Upscale, id: u64) -> bool {
         }
         textures[i] = Some((texture, legal));
     }
-    let recorded = match record(host.list.as_raw(), &textures, &camera, up.pre_exposure, id) {
+    #[cfg(feature = "diagnostics")]
+    host.note_op(|| "dlss upscale".to_owned());
+    let recorded = record(host.list.as_raw(), &textures, &camera, up.pre_exposure, id);
+    #[cfg(feature = "diagnostics")]
+    host.note_op(|| "dlss after".to_owned());
+    let recorded = match recorded {
         Ok(recorded) => recorded,
         Err(why) => return fail(&why),
     };
