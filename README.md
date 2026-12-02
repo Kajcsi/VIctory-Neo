@@ -673,6 +673,12 @@ game. The full list, with the numbers of each, is in
   used to run into the limit and close (item 43).
 - **The game no longer closes after a long stall** (1 December, upstream's
   finding): the title's own watchdog is told to stand down (item 32).
+- **DLSS model K by default on RTX 20 and 30 cards** (2 December). NVIDIA's
+  default picks its newest models (M, L) in Performance and Ultra
+  Performance, and those need FP8, which these cards lack: on an RTX 3090 Ti
+  at 4K, DLSS took 3.56 ms a frame with the default and 1.83 ms with K. Other
+  cards keep NVIDIA's default. F1 > DLSS MODEL (or `VICTORY_DLSS_PRESET`)
+  picks any model, NVIDIA DEFAULT included (item 46).
 - **DLSS's model by name or `auto`** (`VICTORY_DLSS_PRESET`), and a name this
   build does not know no longer stops the start (item 34).
 - **Every compute program of the title runs on NVIDIA cards.** That tree's

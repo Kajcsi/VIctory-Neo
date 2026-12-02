@@ -1364,3 +1364,39 @@ profiler, and A/B switches that flip while the game runs.
     **Tested** in the cell against `main` (c97b1d86), one run each, the
     1440p line: 33.3 to 33.9 frames a second against 33.1 to 34.0, the new
     lines in the log, no others changed.
+
+46. **DLSS model K by default on RTX 20 and 30 cards** (2 December). With no
+    model named (`VICTORY_DLSS_PRESET` unset, F1 > DLSS MODEL "BY CARD"),
+    an RTX 20 or 30 card, or one of their workstation parts (Quadro RTX, RTX
+    A), gets model K; other cards keep NVIDIA's default. NVIDIA's default
+    takes the DLSS 4.5 models in Performance (M) and Ultra Performance (L),
+    whose extra tensor work wants FP8, which those cards lack. **Measured**
+    on the RTX 3090 Ti, 3840x2160 output from 1920x1080, the prison cell:
+    DLSS's own time on the card 3.56 ms a frame with the default, 1.83 ms
+    with K (timing runs; that time had been billed to the depth of field's
+    composite before it, which the timing has no mark between), 28.6
+    against 29.6 frames a second (one run each). The card is told by its
+    name, as frame generation's check tells the 40 and 50 series apart; a
+    name with no "RTX" is not one. F1 gains NVIDIA DEFAULT (NVIDIA's choice
+    on any card); a model named anywhere wins as before. The start's log
+    says which model was taken and why. The picture: K is the model NVIDIA
+    recommends for Quality and Balanced; in Performance it is a little
+    softer than M from a small scene. Owners of RTX 40 and 50 cards have
+    not measured M against K yet; their default is unchanged.
+    **Tested** on the RTX 3090 Ti in the prison cell, the configurations
+    users report (victory-tools' matrix), `main` against this, one run each
+    (world frames, median):
+
+    | Flags | `main` | this |
+    |---|---|---|
+    | `--series-s --dlss quality` | 38.7 | 38.6 |
+    | `--series-s --dlss performance --framegen 2 --fg-type fsr` | 37.6 | 38.3 |
+    | `--series-s --dlss ultraperformance --smooth`, 8 GB textures | 35.8 | 36.0 |
+    | `--res 1440 --dlss performance --framegen 2 --fg-type fsr --smooth` | 33.5 | 34.3 (the last 14 lines; medians are held rates) |
+    | `--res 4k --dlss performance` | 27.9 | 30.0 |
+    | `--res 1440 --dlss quality --fps 30` | 30.0 | 30.0 |
+
+    No run closed or stalled with it (one `main` run stood 70 s in the third
+    row and was made again). The pictures differ by no more than two runs of
+    `main` do (mean absolute difference 1.7 to 4.0 of 255, 8.3 between two
+    `main` runs). DLSS off and AMD's upscaler take no path this touches.

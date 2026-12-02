@@ -115,8 +115,10 @@ impl Asked {
                 tracing::warn!(name, "VICTORY_DLSS_PRESET: not a model this build knows; the default model is used");
                 0
             }),
-            // `auto` names the model per the mode the upscaling actually takes.
-            None => 0,
+            // Nothing named: K on an RTX 20 or 30, NVIDIA's default elsewhere
+            // (`plan::BY_CARD`); `auto` names the model per the mode the
+            // upscaling actually takes.
+            None => plan::BY_CARD,
         };
         Ok(Asked {
             dlss: on("VICTORY_DLSS"),
@@ -626,6 +628,17 @@ fn load_and_init(asked: &Asked, require_line: bool) -> Result<Available, String>
         preset = plan::preset_name(asked.preset),
         "Streamline loaded (manual hooking, no downloads)"
     );
+    if dlss && asked.preset == plan::BY_CARD {
+        if older_rtx() {
+            tracing::info!(
+                "DLSS model K: an RTX 20 or 30 card, where NVIDIA's default models for performance and ultra \
+                 performance (M, L) cost about twice as much on the card; VICTORY_DLSS_PRESET or F1 > DLSS MODEL \
+                 picks another (NVIDIA DEFAULT: NVIDIA's choice)"
+            );
+        } else {
+            tracing::info!("DLSS model: NVIDIA's default for the mode (VICTORY_DLSS_PRESET or F1 > DLSS MODEL picks another)");
+        }
+    }
     let _ = PLAN.set(Plan { asked: asked.clone(), dlss, framegen });
     Ok(Available { dlss, framegen, fsr_framegen: false })
 }
@@ -720,6 +733,21 @@ pub fn dlss_framegen_card(name: &str) -> bool {
     let Some(at) = name.find("RTX") else { return false };
     let model: String = name[at + 3..].trim_start().chars().take_while(char::is_ascii_digit).collect();
     model.len() == 4 && (model.starts_with("40") || model.starts_with("50"))
+}
+
+/// Whether the host's card is an RTX of the 20 or 30 series, or one of their
+/// workstation parts (Quadro RTX, RTX A): DLSS runs there, without the FP8
+/// the DLSS 4.5 models lean on ([`plan::BY_CARD`]). By the card's name, as
+/// [`dlss_framegen_card`] tells the 40 and 50 series; a name with no "RTX"
+/// (a GTX, a Radeon, an Arc) or none at all is not one.
+pub fn older_rtx() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| adapter_name().is_some_and(|name| older_rtx_card(&name)))
+}
+
+/// [`older_rtx`] for a card's name.
+pub fn older_rtx_card(name: &str) -> bool {
+    name.to_ascii_uppercase().contains("RTX") && !dlss_framegen_card(name)
 }
 
 /// The card the host device is made on (`hardware_adapter`; else the first
@@ -1621,7 +1649,7 @@ fn evaluate(host: &crate::host::HostList, up: &Upscale, id: u64) -> bool {
             output = ?camera.output,
             mode = plan::sl_mode_name(recorded.mode),
             asked = plan.asked.mode.name(),
-            preset = plan::preset_name(plan::resolve(plan.asked.preset, recorded.mode)),
+            preset = plan::preset_name(plan::resolve(plan.asked.preset, recorded.mode, older_rtx())),
             optimal = ?recorded.optimal,
             hdr = camera.flags & plan::FFX_HIGH_DYNAMIC_RANGE != 0,
             depth_inverted = camera.depth_inverted(),
@@ -1713,7 +1741,7 @@ fn record(list: *mut c_void, textures: &Textures, camera: &plan::Camera, pre_exp
         if let Some(&(_, _, sizes)) = calls.optimal.iter().find(|(o, m, _)| *o == output && *m == mode) {
             return sizes;
         }
-        let options = abi::DlssOptions::new(mode, output, plan::resolve(plan.asked.preset, mode));
+        let options = abi::DlssOptions::new(mode, output, plan::resolve(plan.asked.preset, mode, older_rtx()));
         let mut settings = abi::DlssOptimalSettings::default();
         // SAFETY: filled options and a structure to fill.
         let code = unsafe { optimal_of(&options, &mut settings) };
@@ -1780,7 +1808,7 @@ fn record(list: *mut c_void, textures: &Textures, camera: &plan::Camera, pre_exp
         }
         return Err(format!("no DLSS mode takes a {:?} render for a {output:?} output", camera.render));
     };
-    let mut options = abi::DlssOptions::new(mode, output, plan::resolve(plan.asked.preset, mode));
+    let mut options = abi::DlssOptions::new(mode, output, plan::resolve(plan.asked.preset, mode, older_rtx()));
     options.pre_exposure = if pre_exposure > 0.0 { pre_exposure } else { 1.0 };
     options.color_buffers_hdr = abi::boolean(camera.flags & plan::FFX_HIGH_DYNAMIC_RANGE != 0);
     options.use_auto_exposure = abi::boolean(textures[EXPOSURE].is_none());
@@ -1792,7 +1820,7 @@ fn record(list: *mut c_void, textures: &Textures, camera: &plan::Camera, pre_exp
     }
     let changed = calls.last != Some((mode, camera.render, output));
     calls.last = Some((mode, camera.render, output));
-    *LAST_UPSCALE.lock().unwrap_or_else(|e| e.into_inner()) = Some((mode, camera.render, output, plan.asked.preset, std::time::Instant::now()));
+    *LAST_UPSCALE.lock().unwrap_or_else(|e| e.into_inner()) = Some((mode, camera.render, output, plan::resolve(plan.asked.preset, mode, older_rtx()), std::time::Instant::now()));
     let token = frame_token(sl, id as u32).ok_or("no frame token")?;
     let constants = camera.constants(plan.asked.jitter, plan.asked.mvec);
     // SAFETY: constants for this frame and viewport.
@@ -2802,6 +2830,33 @@ mod tests {
     use super::*;
 
     static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn rtx_20_and_30_cards_and_their_workstation_parts_take_k_by_card() {
+        for name in [
+            "NVIDIA GeForce RTX 3090 Ti",
+            "NVIDIA GeForce RTX 3050 Laptop GPU",
+            "NVIDIA GeForce RTX 2080 Ti",
+            "NVIDIA GeForce RTX 2070 SUPER",
+            "Quadro RTX 4000",
+            "NVIDIA RTX A4000",
+        ] {
+            assert!(older_rtx_card(name), "{name}");
+        }
+        for name in [
+            "NVIDIA GeForce RTX 4090",
+            "NVIDIA GeForce RTX 5070 Ti",
+            "NVIDIA GeForce RTX 5090 Laptop GPU",
+            "NVIDIA RTX 2000 Ada Generation",
+            "NVIDIA RTX PRO 4000 Blackwell SFF Edition",
+            "NVIDIA GeForce GTX 1660 SUPER",
+            "AMD Radeon RX 6600",
+            "Intel(R) Arc(TM) B580 Graphics",
+            "",
+        ] {
+            assert!(!older_rtx_card(name), "{name}");
+        }
+    }
 
     fn reset_gate() {
         MOVIE_PLANE_UNTIL_FRAME.store(0, Relaxed);

@@ -100,11 +100,21 @@ pub fn one_size_for_all(sizes: &[(u32, Option<[u32; 2]>)]) -> Option<[u32; 2]> {
 /// one per the mode actually taken ([`resolve`]).
 pub const AUTO: u32 = u32::MAX;
 
+/// No model named (`VICTORY_DLSS_PRESET` unset or empty, F1's "BY CARD"): K on
+/// RTX 20 and 30 cards, NVIDIA's default on the others ([`resolve`]). The
+/// default takes the DLSS 4.5 models (M at performance, L at ultra
+/// performance), whose extra tensor work wants the FP8 those cards lack: an
+/// RTX 3090 Ti at 3840x2160 from 1920x1080 spent 3.56 ms a frame in DLSS with
+/// the default and 1.83 ms with K, 28.6 against 29.6 frames a second in the
+/// prison cell (2 December 2026).
+pub const BY_CARD: u32 = u32::MAX - 1;
+
 /// `VICTORY_DLSS_PRESET`: the DLSS model for every mode (`sl::DLSSPreset`),
 /// or [`AUTO`] to pick it by the mode.
 pub fn preset(name: &str) -> Option<u32> {
     Some(match name.trim().to_ascii_lowercase().as_str() {
-        "" | "default" => 0,
+        "" => BY_CARD,
+        "default" => 0,
         "auto" | "recommended" => AUTO,
         "e" => 5,
         "f" => 6,
@@ -116,13 +126,18 @@ pub fn preset(name: &str) -> Option<u32> {
     })
 }
 
-/// The model to hand to Streamline for `mode` (`sl::DLSSMode`): `asked`
-/// itself, or, for [`AUTO`], what NVIDIA's own recommendation names per
-/// mode — `M` for performance, `L` for ultra performance, `K` for the rest.
+/// The model to hand to Streamline for `mode` (`sl::DLSSMode`) on a card
+/// that is an RTX 20 or 30 (`older_rtx`) or not: `asked` itself; for
+/// [`BY_CARD`] K on those cards and the default on others; for [`AUTO`],
+/// what NVIDIA's own recommendation names per mode — `M` for performance,
+/// `L` for ultra performance, `K` for the rest.
 /// `M` and `L` are the DLSS 4.5 models, whose extra tensor work is free on
 /// cards with native FP8 (RTX 40 and later) and is not on the ones before,
 /// which is why `default` (what the game ships) is left alone.
-pub fn resolve(asked: u32, mode: u32) -> u32 {
+pub fn resolve(asked: u32, mode: u32, older_rtx: bool) -> u32 {
+    if asked == BY_CARD {
+        return if older_rtx { 11 } else { 0 };
+    }
     if asked != AUTO {
         return asked;
     }
@@ -144,6 +159,7 @@ pub fn preset_name(asked: u32) -> &'static str {
         12 => "l",
         13 => "m",
         AUTO => "auto",
+        BY_CARD => "by card",
         _ => "?",
     }
 }
@@ -475,12 +491,19 @@ mod tests {
         assert_eq!(preset("a"), None);
         // `auto` is not a model: it names one per the mode taken.
         assert_eq!(preset("auto"), Some(AUTO));
-        assert_eq!(resolve(AUTO, abi::DLSS_MAX_PERFORMANCE), 13);
-        assert_eq!(resolve(AUTO, abi::DLSS_ULTRA_PERFORMANCE), 12);
-        assert_eq!(resolve(AUTO, abi::DLSS_MAX_QUALITY), 11);
-        assert_eq!(resolve(AUTO, abi::DLSS_DLAA), 11);
+        assert_eq!(resolve(AUTO, abi::DLSS_MAX_PERFORMANCE, false), 13);
+        assert_eq!(resolve(AUTO, abi::DLSS_ULTRA_PERFORMANCE, true), 12);
+        assert_eq!(resolve(AUTO, abi::DLSS_MAX_QUALITY, false), 11);
+        assert_eq!(resolve(AUTO, abi::DLSS_DLAA, true), 11);
         // A named model is handed over as it was, whatever the mode.
-        assert_eq!(resolve(12, abi::DLSS_MAX_PERFORMANCE), 12);
+        assert_eq!(resolve(12, abi::DLSS_MAX_PERFORMANCE, true), 12);
+        // Nothing named: K on an RTX 20 or 30, NVIDIA's default elsewhere; a
+        // named "default" stays the default on any card.
+        assert_eq!(preset(""), Some(BY_CARD));
+        assert_eq!(resolve(BY_CARD, abi::DLSS_MAX_PERFORMANCE, true), 11);
+        assert_eq!(resolve(BY_CARD, abi::DLSS_ULTRA_PERFORMANCE, false), 0);
+        assert_eq!(resolve(0, abi::DLSS_MAX_PERFORMANCE, true), 0);
+        assert_eq!(preset_name(BY_CARD), "by card");
         assert_eq!(preset_name(AUTO), "auto");
         assert_eq!(preset_name(13), "m");
         assert_eq!(preset_name(0), "default");
