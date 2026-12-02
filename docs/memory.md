@@ -216,29 +216,92 @@ group's use. A PC of 16 GB runs out of that group's budget before it runs
 out of anything else (issue 26), and this line is where it shows.
 
 In a diagnostics build, `VICTORY_REGION_CENSUS=1` (off by default; not in
-release builds) adds the region census (`victory_gpu::region`): with the
-frame line, per frame and per region of title memory (the descriptor heaps;
-the 32-bit reservation's lead, write-combined and cached parts, and its five
-parts as the title asked for them; the pool; the arena; other placeholders;
-other memory) the guard faults and stores, blocks made read-only, kernel
-askings, refresh steps and bytes, runs sent up to the card, the card's
-passes, and the submissions' copies and fills, with their times. A layout
-line says where each region lies and whether the reservation's split was
-told by the title or assumed. In the one run so far (the opening cutscene,
-1440, 150 s; per frame, the median of 40 lines):
+release builds; with it off nothing is kept and no clock is read) adds the
+region census (`victory_gpu::region`): with the frame line, per frame and per
+region of title memory (the descriptor heaps; the 32-bit reservation's lead,
+write-combined and cached parts, and its five parts as the title asked for
+them; the pool; the arena; other placeholders; other memory) the guard faults
+and stores, blocks made read-only, kernel askings, refresh steps and bytes,
+runs sent up to the card, the card's passes, and the submissions' copies and
+fills, with their times. MB are 10^6 bytes, as in the frame line. A layout
+line says where each region lies, whether the reservation's split was told by
+the title or assumed, and what could not be kept for want of a slot ("not
+kept: N heaps, N reservations, N placeholders, N parts"; `censum.py` marks
+the gates when that is not 0).
 
-| Region | Guard faults | Stores beside the guard | Refresh steps | Of them known to copy nothing | Refreshed (MiB) | The submitting thread's share (ms) |
-|---|---|---|---|---|---|---|
-| Descriptor heaps (all of the lead) | 126 | 282 | 51 | 29 | 11.0 | 3.7 |
-| Reservation, write-combined 47 MiB | 7 | 1 | 7 | 3 | 1.1 | 0.1 |
-| Reservation, cached 100 MiB | 70 | 67 | 1 | 0 | 8.6 | 0.7 |
-| Pool | 0 | 0 | 5,504 | 4,645 | 7.1 | 5.1 |
-| Arena | 0 | 0 | 1,830 | 1,651 | 15.4 | 5.4 |
-| Other placeholders | 107 | 1,234 | 387 | 321 | 6.4 | 1.2 |
-| Other memory | 0 | 0 | 137 | 64 | 0.3 | 0.5 |
+In the game the title places a descriptor heap of 38 MiB at the
+reservation's base, over all of its lead: the "heap" row is the lead (10 + 1
++ 27 MiB) and the "reservation lead" row is always 0. The parts line is the
+one that separates the 10, 1 and 27 MiB parts; nearly all of the heap row's
+work is in the 27 MiB part.
 
-The cutscene is not the scene the bench measures; these numbers decide
-nothing yet.
+Standing at 1440 in the bench's window, the census's first round (build
+aabdcaa5; runs cen_main and cen_main2; per frame, the mean of the two runs'
+medians):
+
+| Region | Guard faults | Stores beside the guard | Blocks made read-only | Refresh steps | Known to copy nothing | Refreshed (MB) | Runs sent up | Sent up (MB) | Submitting thread (ms) | The same, refreshes by MB (ms) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Heap (the lead) | 112 | 260 | 112 | 40 | 14 | 12.81 | 111 | 10.89 | 3.72 | 2.99 |
+| Reservation lead | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Reservation, write-combined 47 MiB | 6 | 2 | 6 | 7 | 3 | 0.49 | 153 | 0.43 | 0.06 | 0.12 |
+| Reservation, cached 100 MiB | 69 | 84 | 68 | 1 | 0 | 5.46 | 18,312 | 5.94 | 2.04 | 2.71 |
+| Pool (2,199 MiB) | 0 | 0 | 0 | 7,964 | 7,058 | 7.69 | 228 | 6.30 | 4.89 | |
+| Arena (24 GiB) | 0 | 0 | 0 | 2,303 | 2,226 | 5.35 | 17 | 1.16 | 2.64 | |
+| Other placeholders | 59 | 701 | 60 | 486 | 333 | 6.13 | 33 | 6.13 | 1.17 | |
+| Other memory | 0 | 0 | 0 | 198 | 125 | 0.41 | 27 | 0.08 | 0.41 | |
+
+"Submitting thread" is the submitting thread's time per region: its asking,
+its refreshes' wall time, the time recording sends and passes, all shared
+out (estimates). That round booked a refresh step's time at the step's first
+byte, and the title's 174 MiB buffer begins in the heap's 27 MiB part, so
+the write-combined and cached parts took almost none of the refreshes' time.
+The last column pools the four reservation rows' refresh time and shares it
+by MB refreshed (an estimate, `censum.py`). The second round (2 December)
+shares the time of a step that crosses an edge by the bytes it refreshed per
+region; its own bench numbers are not measured yet.
+
+Against the log's own counts over the same spans: guard faults 259.0 against
+259.0 and 246.1 against 246.2; blocks made read-only 263.7 against 263.7 and
+248.4 against 248.4; kernel askings 220.8 against 220.8 and 218.8 against
+218.8; MB refreshed 39.91 against 39.93 and 37.79 against 37.79. The shared
+times cover the frame line's refreshes (8.10 of 8.07 ms, 7.58 of 7.54), 2.39
+of 2.77 and 2.34 of 2.72 ms of the submission's asking, and 5.10 of 6.82 and
+4.71 of 6.33 ms "for copies in the card's memory" (the rest of that part is
+neither sends nor passes).
+
+The census's own cost in that round: the submitting thread's preparing was
+28.0 and 26.8 ms a frame with it on, 25.1 and 24.8 ms with it off (2.45 ms
+more), and the world 32.2 and 33.6 frames a second against 35.3 and 35.8.
+The review placed it inside the spans the census times (counting some
+18,000 runs a frame sent up from the cached part one by one); that part was
+not measured apart. The second round reads the clock before counting
+anything there and classifies a copy at once when it lies in one region.
+Its cost is not measured yet.
+
+What the gates read from that round:
+- G-d (the 47 MiB write-combined part): no. Its submitting-thread time is
+  0.06 ms (0.12 ms by MB), against 3.0 ms; the heaviest turning frame
+  refreshes 0.66 MB there (median), against 10 MB. `VICTORY_PORT_CONSTANTS=1`
+  took 9.75 ms off the preparing against the census runs and 7.30 ms against
+  the same build's flag-off runs (the census's own cost is in the first);
+  the share of it the 47 MiB part could give is 0.10 ms (0.19 ms by MB).
+- G-c (guards outside the heap and the reservation): go. 760 faults and
+  stores beside the guard a frame, nearly all in other placeholders (59 +
+  701); the guards' share of the refreshes 1.06 ms. The arena has no faults;
+  its guard share was 1.18 and 0.92 ms in these two runs and 0.84 ms in a
+  third, so the arena's own level is not shown by these runs.
+- G-b (the pool): reopen. 4.89 ms of the submitting thread a frame.
+
+The second round's one run so far is a smoke run (150 s at 1440, the census
+on; the opening cutscene: the bench's window is not reached, so no gate and
+no cost is read from it). It starts and reaches the world; the layout is as
+the title asks, with nothing left unkept; the four sum checks hold within
+0.02 % (guard faults 319.45 against 319.46, blocks made read-only 508.81
+against 508.84, kernel askings 228.34 against 228.38, MB refreshed 55.79
+against 55.79); the shared times cover the refreshes' 12.22 ms whole. With a
+crossing step's time shared by bytes the 47 MiB part takes 0.31 ms of the
+submitting thread's refreshes and the cached part 1.17 ms (the first
+round's smoke run of the same scene, read the same way: 0.006 and 0.002 ms).
 
 ## The page file, and what happens when the game closes
 

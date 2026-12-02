@@ -2955,7 +2955,7 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
     if kind & (MEM_PRESERVE_PLACEHOLDER | MEM_COALESCE_PLACEHOLDERS) == 0 {
         victory_gpu::title_memory_freed(address as usize, size);
         #[cfg(feature = "diagnostics")]
-        victory_gpu::region::title_freed(address as usize);
+        victory_gpu::region::title_freed(address as usize, kind & MEM_RELEASE != 0);
     }
     // SAFETY: the title's own arguments.
     let ok = unsafe { VirtualFree(address, size, kind) };
@@ -3235,6 +3235,8 @@ mod tests {
     #[test]
     fn the_titles_split_reaches_the_census() {
         const K: usize = 64 << 10;
+        // (The census keeps a layout only when on.)
+        victory_gpu::region::turn_on();
         let base = XMemVirtualAlloc(std::ptr::null_mut(), 6 * K, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, GRAPHICS | ADDRESS_32BIT, PAGE_NOACCESS);
         assert!(!base.is_null() && (base as usize) < 1 << 32);
         assert_eq!(victory_gpu::region::reservation_cut(base as usize), Some(([6 * K, 0, 0], false)));
@@ -3247,6 +3249,11 @@ mod tests {
             let part = base.wrapping_byte_add(at * K);
             assert_eq!(XMemVirtualAlloc(part, n * K, 0x2040_6000, 0x27, protect), part);
         }
+        assert_eq!(victory_gpu::region::reservation_cut(base as usize), Some(([2 * K, 2 * K, 2 * K], true)));
+        // A decommit at its start (whatever Windows answers for it) leaves
+        // the census's cut as it was; only a release takes it away.
+        const MEM_DECOMMIT: u32 = 0x4000;
+        let _ = title_virtual_free(base, K, MEM_DECOMMIT);
         assert_eq!(victory_gpu::region::reservation_cut(base as usize), Some(([2 * K, 2 * K, 2 * K], true)));
         for (at, ..) in parts {
             assert_ne!(title_virtual_free(base.wrapping_byte_add(at * K), 0, MEM_RELEASE), 0);

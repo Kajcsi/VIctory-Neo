@@ -596,11 +596,12 @@ fn kernel_written(first: usize, last: usize) -> Option<Vec<(usize, u16)>> {
             tally(12, count as u64);
             use crate::copystat::{C, add};
             add(C::Watches, 1);
-            add(C::WatchUs, started.elapsed().as_micros() as u64);
-            slow(started.elapsed().as_micros() as u64);
+            let took = started.elapsed();
+            add(C::WatchUs, took.as_micros() as u64);
+            slow(took.as_micros() as u64);
             tally(0, 1);
             tally(1, ((last - first) * (PAGE >> 10)) as u64);
-            crate::region::kernel_asked(first * PAGE, last * PAGE, &found[..count], started.elapsed().as_nanos() as u64);
+            crate::region::kernel_asked(first * PAGE, last * PAGE, &found[..count], took);
         }
         let mut pages: Vec<(usize, u16)> = Vec::new();
         for &at in &found[..count] {
@@ -2466,7 +2467,7 @@ pub(crate) fn written_since_taken(at: usize, len: usize) -> bool {
 /// before the caller copies them. `None` if the memory is not a view.
 fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     #[cfg(feature = "diagnostics")]
-    let _census = crate::region::guard_call(start);
+    let _census = crate::region::guard_call(start, end);
     // A range whose first block the guards hold already (read-only by our
     // hand, or noted absent) is a view: no question to Windows. The
     // question walks the page tables to the end of the pages that share the
@@ -2733,9 +2734,10 @@ fn protect_alias(g: &mut Guards, block: usize) -> bool {
     let done = unsafe { VirtualProtect((block * BLOCK) as *const _, BLOCK, PAGE_READONLY, &mut old) } != 0;
     #[cfg(feature = "diagnostics")]
     {
+        let ns = started.elapsed().as_nanos() as u64;
         tally(5, 1);
-        tally(8, started.elapsed().as_nanos() as u64);
-        crate::region::protected(block, block + 1, started.elapsed().as_nanos() as u64);
+        tally(8, ns);
+        crate::region::protected(block, block + 1, ns);
     }
     if done && matches!(old, PAGE_READWRITE | PAGE_READONLY) {
         g.protected.insert(block);
@@ -2777,9 +2779,10 @@ fn protect_here(g: &mut Guards, from: usize, to: usize, soft: &[(usize, usize)])
         }
         #[cfg(feature = "diagnostics")]
         {
+            let ns = started.elapsed().as_nanos() as u64;
             tally(5, (to - from) as u64);
-            tally(8, started.elapsed().as_nanos() as u64);
-            crate::region::protected(from, to, started.elapsed().as_nanos() as u64);
+            tally(8, ns);
+            crate::region::protected(from, to, ns);
         }
         done
     };
@@ -3681,7 +3684,7 @@ pub(crate) fn install() {
                     FAULTS[2].fetch_add(held, std::sync::atomic::Ordering::Relaxed);
                     crate::faultbook::note(crate::faultbook::What::Fault, block, opened << 32 | ns, held);
                     crate::faultbook::note(crate::faultbook::What::Site, r.ExceptionAddress as usize, block, 0);
-                    crate::region::fault_opened(at, began.elapsed().as_nanos() as u64);
+                    crate::region::fault_opened(at, ns as u64 + held);
                 }
                 return EXCEPTION_CONTINUE_EXECUTION;
             }

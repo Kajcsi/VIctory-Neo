@@ -5,7 +5,10 @@
 //! card's passes take; this says in which memory. Regions, in the order an
 //! address is looked up:
 //! - **heap**: the shader-visible descriptor heaps the title places in its
-//!   memory (they lie inside the reservation's lead);
+//!   memory. In the game one of 38 MiB is placed at the reservation's base
+//!   and covers all of its lead, so the "reservation lead" row stays 0 and
+//!   the heap row is the lead; the parts line is the one that separates the
+//!   10, 1 and 27 MiB parts;
 //! - the title's **reservation** of 32-bit graphics memory (185 MiB in the
 //!   game: 10 MiB GPU-read-only, 1, 27 and 47 MiB write-combined, 100 MiB
 //!   cached), cut as the title asked for it: **lead**, everything before
@@ -34,9 +37,18 @@
 //!   threads' step time per region; the submission's asking by the time of
 //!   the askings in it per region; an asking's time by the KiB asked; a
 //!   protection change's by the blocks; the time recording sends by their
-//!   bytes, of passes by their number;
-//! - steps are counted in the region of their first byte (`across` says how
-//!   many cross an edge); bytes are cut at every edge, exactly.
+//!   bytes, of passes by their number (each pass by its bytes, a hash pass
+//!   by its pieces);
+//! - steps, guard calls and passes are counted in the region of their first
+//!   byte (`across` says how many steps cross an edge); the time of one that
+//!   crosses an edge is shared by the bytes it refreshed per region and part
+//!   (by its range's own bytes when it copied nothing; a guard call's by its
+//!   range's bytes); bytes and hash pieces are cut at every edge, exactly.
+//! - the time recording sends and passes is read before anything of theirs
+//!   is counted: the census's own work there is outside what it shares.
+//!
+//! With the switch off nothing is kept: every hook is one relaxed load (the
+//! layout's hooks also one look at a `Once`), no clock is read, no line said.
 //!
 //! After SandBar-developer/VIctory-SandBar 77722f79 (refreshes and guards by
 //! region, the "elsewhere" buckets) and d8275266 (the copy counter),
@@ -221,9 +233,14 @@ const ROWS: usize = REGIONS + PARTS;
 const SLOTS: usize = ROWS * KINDS;
 /// Sets of counters (as `copystat`'s): some 14 threads count.
 const BANKS: usize = 32;
-const HEAPS: usize = 8;
-const RESERVATIONS: usize = 8;
+const HEAPS: usize = 16;
+const RESERVATIONS: usize = 4;
 const VIEWS: usize = 64;
+/// A hash pass's piece (`crate::shadow`'s: 64 KiB of title memory, cut at
+/// multiples of 64 KiB).
+const PIECE: usize = 64 << 10;
+/// One pass's weight, shared over the regions its bytes lie in.
+const PASS: u64 = 1 << 16;
 
 /// Per row (regions, then parts).
 type Weights = [u64; ROWS];
@@ -251,8 +268,10 @@ fn switch_on(census: Option<&str>, experimental: Option<&str>) -> bool {
     }
 }
 
-/// Reads the switch (where the host is made).
-pub(crate) fn start() {
+/// Reads the switch, once: from the layout's first hook (the title's first
+/// allocation, before the host is made) or where the host is made. Never in
+/// the fault handler.
+fn start() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let census = std::env::var("VICTORY_REGION_CENSUS").ok();
@@ -260,12 +279,29 @@ pub(crate) fn start() {
         // passed here.)
         if switch_on(census.as_deref(), None) {
             ON.store(true, Relaxed);
+        }
+    });
+}
+
+/// Where the host is made: the switch, and the start-up line when on.
+pub(crate) fn announce() {
+    start();
+    static SAID: std::sync::Once = std::sync::Once::new();
+    if on() {
+        SAID.call_once(|| {
             tracing::info!(
                 "region census (VICTORY_REGION_CENSUS=1): refreshes, guards, askings, sends, passes and fills are counted \
                  by memory region (diagnostics build)"
             );
-        }
-    });
+        });
+    }
+}
+
+/// Turns the census on as `VICTORY_REGION_CENSUS=1` does (for tests of other
+/// crates, which cannot set the variable before another test reads it).
+#[doc(hidden)]
+pub fn turn_on() {
+    ON.store(true, Relaxed);
 }
 
 // ---------------------------------------------------------------- layout
@@ -381,11 +417,34 @@ pub(crate) struct Layout {
     pool: Span,
     arena: Span,
     views: [Span; VIEWS],
+    /// Slots of each kind ever used (the looks go no further).
+    heaps_seen: AtomicUsize,
+    reservations_seen: AtomicUsize,
+    views_seen: AtomicUsize,
+    /// What could not be kept, no slot being free: heaps, reservations,
+    /// placeholders, parts (their events land in another region).
+    lost: [AtomicU32; 4],
     /// The largest committed write-combined allocation seen (for the layout
     /// line when there is no pool).
     largest_wc: AtomicUsize,
     writing: Mutex<()>,
     changed: AtomicBool,
+}
+
+const LOST_HEAPS: usize = 0;
+const LOST_RESERVATIONS: usize = 1;
+const LOST_VIEWS: usize = 2;
+const LOST_PARTS: usize = 3;
+
+/// The first free slot of `slots`, its number of slots ever used raised to
+/// cover it; `lost` counted when there is none.
+fn free_slot<'a, T>(slots: &'a [T], used: impl Fn(&T) -> bool, seen: &AtomicUsize, lost: &AtomicU32) -> Option<&'a T> {
+    let Some(i) = slots.iter().position(|s| !used(s)) else {
+        lost.fetch_add(1, Relaxed);
+        return None;
+    };
+    seen.fetch_max(i + 1, Relaxed);
+    Some(&slots[i])
 }
 
 impl Layout {
@@ -396,6 +455,10 @@ impl Layout {
             pool: Span::new(),
             arena: Span::new(),
             views: [const { Span::new() }; VIEWS],
+            heaps_seen: AtomicUsize::new(0),
+            reservations_seen: AtomicUsize::new(0),
+            views_seen: AtomicUsize::new(0),
+            lost: [const { AtomicU32::new(0) }; 4],
             largest_wc: AtomicUsize::new(0),
             writing: Mutex::new(()),
             changed: AtomicBool::new(false),
@@ -406,12 +469,25 @@ impl Layout {
         self.writing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The slots ever used.
+    fn heaps(&self) -> &[Span] {
+        &self.heaps[..self.heaps_seen.load(Relaxed).min(HEAPS)]
+    }
+
+    fn reservations(&self) -> &[Reservation] {
+        &self.reservations[..self.reservations_seen.load(Relaxed).min(RESERVATIONS)]
+    }
+
+    fn views(&self) -> &[Span] {
+        &self.views[..self.views_seen.load(Relaxed).min(VIEWS)]
+    }
+
     /// The region that holds `at`.
     pub(crate) fn of(&self, at: usize) -> Region {
-        if self.heaps.iter().any(|h| h.has(at)) {
+        if self.heaps().iter().any(|h| h.has(at)) {
             return Region::Heap;
         }
-        for r in &self.reservations {
+        for r in self.reservations() {
             if r.span.has(at) {
                 let (wc_start, wc_end) = r.wc.get();
                 return if at < wc_start {
@@ -427,7 +503,7 @@ impl Layout {
             Region::Pool
         } else if self.arena.has(at) {
             Region::Arena
-        } else if self.views.iter().any(|v| v.has(at)) {
+        } else if self.views().iter().any(|v| v.has(at)) {
             Region::OtherView
         } else {
             Region::OtherWatched
@@ -455,11 +531,11 @@ impl Layout {
             }
         };
         let spans = self
-            .heaps
+            .heaps()
             .iter()
             .chain([&self.pool, &self.arena])
-            .chain(&self.views)
-            .chain(self.reservations.iter().flat_map(|r| [&r.span, &r.wc]));
+            .chain(self.views())
+            .chain(self.reservations().iter().flat_map(|r| [&r.span, &r.wc]));
         for s in spans.filter(|s| s.used()) {
             let (a, b) = s.get();
             see(a);
@@ -496,7 +572,10 @@ impl Layout {
         }
         let _writing = self.write();
         if low32 && !committed {
-            let Some(r) = self.reservations.iter().find(|r| !r.span.used()) else {
+            let Some(r) =
+                free_slot(&self.reservations, |r| r.span.used(), &self.reservations_seen, &self.lost[LOST_RESERVATIONS])
+            else {
+                self.changed.store(true, Relaxed);
                 return;
             };
             r.clear();
@@ -512,11 +591,10 @@ impl Layout {
         } else if placeholder {
             if size >= 4 * GIB && asked & GPU_BITS != 0 && !self.arena.used() {
                 self.arena.set(at, at + size);
-            } else if let Some(v) = self.views.iter().find(|v| !v.used()) {
+            } else if let Some(v) = free_slot(&self.views, Span::used, &self.views_seen, &self.lost[LOST_VIEWS]) {
                 v.set(at, at + size);
-            } else {
-                return;
             }
+            // (Not kept: said in the layout line.)
         } else {
             return;
         }
@@ -527,7 +605,7 @@ impl Layout {
     /// memory of protection `asked`.
     fn part_told(&self, base: usize, size: usize, asked: u32) {
         let _writing = self.write();
-        let Some(r) = self.reservations.iter().find(|r| r.span.has(base)) else {
+        let Some(r) = self.reservations().iter().find(|r| r.span.has(base)) else {
             return;
         };
         let (start, end) = r.span.get();
@@ -538,6 +616,8 @@ impl Layout {
             .find(|p| p.span.used() && p.span.get().0 == from)
             .or_else(|| r.parts.iter().find(|p| !p.span.used()));
         let Some(p) = slot else {
+            self.lost[LOST_PARTS].fetch_add(1, Relaxed);
+            self.changed.store(true, Relaxed);
             return;
         };
         p.asked.store(asked, Relaxed);
@@ -546,15 +626,19 @@ impl Layout {
         self.changed.store(true, Relaxed);
     }
 
-    /// The title freed what began at `at`.
-    fn freed(&self, at: usize) {
+    /// The title freed what began at `at`: released it (`released`), or only
+    /// gave back its memory (a decommit), which leaves the layout as it is.
+    fn freed(&self, at: usize, released: bool) {
+        if !released {
+            return;
+        }
         let _writing = self.write();
         let mut changed = false;
-        for r in self.reservations.iter().filter(|r| r.span.used() && r.span.get().0 == at) {
+        for r in self.reservations().iter().filter(|r| r.span.used() && r.span.get().0 == at) {
             r.clear();
             changed = true;
         }
-        for s in std::iter::once(&self.pool).chain(std::iter::once(&self.arena)).chain(&self.views) {
+        for s in std::iter::once(&self.pool).chain(std::iter::once(&self.arena)).chain(self.views()) {
             if s.used() && s.get().0 == at {
                 s.clear();
                 changed = true;
@@ -567,15 +651,15 @@ impl Layout {
 
     fn heap_made(&self, start: usize, end: usize) {
         let _writing = self.write();
-        if let Some(h) = self.heaps.iter().find(|h| !h.used()) {
+        if let Some(h) = free_slot(&self.heaps, Span::used, &self.heaps_seen, &self.lost[LOST_HEAPS]) {
             h.set(start, end);
-            self.changed.store(true, Relaxed);
         }
+        self.changed.store(true, Relaxed);
     }
 
     fn heap_gone(&self, start: usize) {
         let _writing = self.write();
-        if let Some(h) = self.heaps.iter().find(|h| h.used() && h.get().0 == start) {
+        if let Some(h) = self.heaps().iter().find(|h| h.used() && h.get().0 == start) {
             h.clear();
             self.changed.store(true, Relaxed);
         }
@@ -612,7 +696,7 @@ impl Layout {
     fn text(&self) -> String {
         let mut s = String::from("region census layout: ");
         let heaps: Vec<String> = self
-            .heaps
+            .heaps()
             .iter()
             .filter(|h| h.used())
             .map(|h| {
@@ -621,7 +705,7 @@ impl Layout {
             })
             .collect();
         let _ = write!(s, "heaps {}", if heaps.is_empty() { "none".into() } else { heaps.join(", ") });
-        for r in self.reservations.iter().filter(|r| r.span.used()) {
+        for r in self.reservations().iter().filter(|r| r.span.used()) {
             let (start, end) = r.span.get();
             let _ = write!(s, "; reservation {start:#x} {}", mib(end - start));
             let how = r.how.load(Relaxed);
@@ -656,7 +740,7 @@ impl Layout {
                 }
             );
         }
-        if !self.reservations.iter().any(|r| r.span.used()) {
+        if !self.reservations().iter().any(|r| r.span.used()) {
             s.push_str("; reservation none");
         }
         let (a, b) = self.pool.get();
@@ -671,8 +755,13 @@ impl Layout {
         } else {
             s.push_str("; arena none");
         }
-        let views = self.views.iter().filter(|v| v.used()).count();
+        let views = self.views().iter().filter(|v| v.used()).count();
         let _ = write!(s, "; {views} other placeholders");
+        let [heaps, reservations, views, parts] = [LOST_HEAPS, LOST_RESERVATIONS, LOST_VIEWS, LOST_PARTS].map(|i| self.lost[i].load(Relaxed));
+        let _ = write!(
+            s,
+            "; not kept: {heaps} heaps, {reservations} reservations, {views} placeholders, {parts} parts"
+        );
         s
     }
 }
@@ -795,6 +884,73 @@ impl Census {
         });
     }
 
+    /// Every row's `w` into `kind`.
+    fn add_rows(&self, bank: usize, kind: Kind, w: &Weights) {
+        for (row, &n) in w.iter().enumerate() {
+            self.add_row(bank, row, kind, n);
+        }
+    }
+
+    /// `[from, to)`'s bytes per row (regions and parts).
+    fn range_weights(&self, from: usize, to: usize) -> Weights {
+        let mut w = [0; ROWS];
+        self.layout.split(from, to, |region, part, bytes| {
+            w[region as usize] += bytes as u64;
+            if let Some(p) = part {
+                w[REGIONS + p] += bytes as u64;
+            }
+        });
+        w
+    }
+
+    /// Ranges `[base + a, base + b)`: per row, how many begin there (into
+    /// `runs`) and their bytes (into `bytes`). One look when they all lie
+    /// between two edges (a copy inside one region, nearly always);
+    /// otherwise a region is looked up again only past an edge.
+    fn ranges(&self, base: usize, ranges: impl Iterator<Item = (usize, usize)> + Clone, runs: &mut Weights, bytes: &mut Weights) {
+        let (mut lo, mut hi, mut n, mut total) = (usize::MAX, 0, 0u64, 0u64);
+        for (a, b) in ranges.clone().filter(|&(a, b)| a < b) {
+            (lo, hi) = (lo.min(a), hi.max(b));
+            n += 1;
+            total += (b - a) as u64;
+        }
+        if n == 0 {
+            return;
+        }
+        let (lo, hi) = (base + lo, base + hi);
+        if self.layout.edge_after(lo) >= hi {
+            let row = self.layout.of(lo) as usize;
+            runs[row] += n;
+            bytes[row] += total;
+            if let Some(p) = self.layout.part(lo) {
+                runs[REGIONS + p] += n;
+                bytes[REGIONS + p] += total;
+            }
+            return;
+        }
+        // (since, until, row, part): the stretch between two edges looked up
+        // last; its region and part hold all through it.
+        let mut stretch = (usize::MAX, 0, 0, None);
+        for (a, b) in ranges {
+            let (mut at, end, mut first) = (base + a, base + b, 1);
+            while at < end {
+                if at < stretch.0 || at >= stretch.1 {
+                    stretch = (at, self.layout.edge_after(at), self.layout.of(at) as usize, self.layout.part(at));
+                }
+                let next = stretch.1.min(end);
+                let n = (next - at) as u64;
+                runs[stretch.2] += first;
+                bytes[stretch.2] += n;
+                if let Some(p) = stretch.3 {
+                    runs[REGIONS + p] += first;
+                    bytes[REGIONS + p] += n;
+                }
+                first = 0;
+                at = next;
+            }
+        }
+    }
+
     /// `ns` shared into `kind` by `w`.
     fn share_into(&self, bank: usize, kind: Kind, ns: u64, w: &Weights) {
         for (row, n) in share(ns, w).into_iter().enumerate() {
@@ -818,14 +974,17 @@ impl Census {
         t
     }
 
-    fn refreshed(&self, bank: usize, from: usize, to: usize) {
-        self.layout.split(from, to, |region, part, bytes| {
-            self.add_row(bank, region as usize, Kind::RefreshBytes, bytes as u64);
-            self.frame[region as usize].fetch_add(bytes as u64, Relaxed);
-            if let Some(p) = part {
-                self.add_row(bank, REGIONS + p, Kind::RefreshBytes, bytes as u64);
+    /// Bytes refreshed, `[from, to)` each: counted, and returned per row.
+    fn refreshed(&self, bank: usize, runs: impl Iterator<Item = (usize, usize)> + Clone) -> Weights {
+        let (mut n, mut bytes) = ([0; ROWS], [0; ROWS]);
+        self.ranges(0, runs, &mut n, &mut bytes);
+        self.add_rows(bank, Kind::RefreshBytes, &bytes);
+        for (r, &b) in bytes.iter().take(REGIONS).enumerate() {
+            if b != 0 {
+                self.frame[r].fetch_add(b, Relaxed);
             }
-        });
+        }
+        bytes
     }
 
     fn fault_opened(&self, bank: usize, at: usize, ns: u64) {
@@ -865,18 +1024,40 @@ impl Census {
         }
     }
 
-    /// A refresh step of `[from, to)` that copied `copied` bytes in `ns`, of
-    /// which `guard_ns` in guard calls.
-    fn step(&self, bank: usize, from: usize, to: usize, copied: usize, ns: u64, guard_ns: u64) {
+    /// For work over `[from, to)` that crosses an edge: the weights its time
+    /// is shared by, the bytes it refreshed (`refreshed`) or else its
+    /// range's bytes. `None` when it lies between two edges.
+    fn across(&self, from: usize, to: usize, refreshed: Option<&Weights>) -> Option<Weights> {
+        if to <= from || self.layout.edge_after(from) >= to {
+            return None;
+        }
+        Some(match refreshed {
+            Some(w) if w[..REGIONS].iter().any(|&b| b != 0) => *w,
+            _ => self.range_weights(from, to),
+        })
+    }
+
+    /// `ns` of `kind`: at `from`, or shared by `across`.
+    fn timed(&self, bank: usize, kind: Kind, from: usize, ns: u64, across: Option<&Weights>) {
+        match across {
+            Some(w) => self.share_into(bank, kind, ns, w),
+            None => self.add_at(bank, kind, from, ns),
+        }
+    }
+
+    /// A refresh step of `[from, to)` that copied `copied` bytes (`refreshed`
+    /// per row) in `ns`, of which `guard_ns` in guard calls.
+    fn step(&self, bank: usize, (from, to): (usize, usize), copied: usize, ns: u64, guard_ns: u64, refreshed: &Weights) {
         self.add_at(bank, Kind::Steps, from, 1);
-        self.add_at(bank, Kind::StepNs, from, ns);
-        self.add_at(bank, Kind::StepGuardNs, from, guard_ns);
         if copied > 0 {
             self.add_at(bank, Kind::StepsCopied, from, 1);
         }
-        if self.layout.edge_after(from) < to {
+        let across = self.across(from, to, Some(refreshed));
+        if across.is_some() {
             self.add_at(bank, Kind::StepsAcross, from, 1);
         }
+        self.timed(bank, Kind::StepNs, from, ns, across.as_ref());
+        self.timed(bank, Kind::StepGuardNs, from, guard_ns, across.as_ref());
         if copied > 0 && matches!(self.layout.of(from), Region::OtherView | Region::OtherWatched) {
             let mut buckets = self.elsewhere.lock().unwrap_or_else(|e| e.into_inner());
             let b = buckets.entry(from / (64 * MIB)).or_insert(Bucket {
@@ -889,10 +1070,80 @@ impl Census {
         }
     }
 
-    fn nothing_new(&self, bank: usize, at: usize, ns: u64) {
-        self.add_at(bank, Kind::Steps, at, 1);
-        self.add_at(bank, Kind::StepsNothing, at, 1);
-        self.add_at(bank, Kind::StepNs, at, ns);
+    /// A step of `[from, to)` known to copy nothing, in `ns`.
+    fn nothing_new(&self, bank: usize, from: usize, to: usize, ns: u64) {
+        self.add_at(bank, Kind::Steps, from, 1);
+        self.add_at(bank, Kind::StepsNothing, from, 1);
+        let across = self.across(from, to, None);
+        if across.is_some() {
+            self.add_at(bank, Kind::StepsAcross, from, 1);
+        }
+        self.timed(bank, Kind::StepNs, from, ns, across.as_ref());
+    }
+
+    /// A guard call over `[from, to)` in `ns`.
+    fn guard_call(&self, bank: usize, from: usize, to: usize, ns: u64) {
+        self.add_at(bank, Kind::GuardCalls, from, 1);
+        let across = self.across(from, to, None);
+        self.timed(bank, Kind::GuardNs, from, ns, across.as_ref());
+    }
+
+    /// Sends and passes recorded (see [`Timed`]), their time `ns` shared
+    /// into `kind`.
+    fn recorded(&self, bank: usize, copies: &[(usize, &[(usize, usize)], bool)], passes: &[(Kind, usize, usize)], kind: Kind, ns: u64) {
+        let mut w = [0; ROWS];
+        let (mut runs, mut bytes) = ([0; ROWS], [0; ROWS]);
+        for &(base, ranges, counted) in copies {
+            let (mut r, mut b) = ([0; ROWS], [0; ROWS]);
+            self.ranges(base, ranges.iter().copied(), &mut r, &mut b);
+            for row in 0..ROWS {
+                w[row] += b[row];
+                if counted {
+                    runs[row] += r[row];
+                    bytes[row] += b[row];
+                }
+            }
+        }
+        self.add_rows(bank, Kind::SendRuns, &runs);
+        self.add_rows(bank, Kind::SendBytes, &bytes);
+        let mut pieces = [0; ROWS];
+        for &(pass, from, to) in passes {
+            self.add_at(bank, pass, from, 1);
+            // A pass's weight, by its bytes (a hash pass's by its pieces).
+            let mut by = [0; ROWS];
+            if pass == Kind::HashPasses {
+                let (mut at, mut last) = (from, None::<usize>);
+                self.layout.split(from, to, |region, part, n| {
+                    let (first, end) = (at / PIECE, (at + n - 1) / PIECE);
+                    let first = last.map_or(first, |l| first.max(l + 1));
+                    let k = (end + 1).saturating_sub(first) as u64;
+                    last = Some(last.map_or(end, |l| l.max(end)));
+                    by[region as usize] += k;
+                    if let Some(p) = part {
+                        by[REGIONS + p] += k;
+                    }
+                    at += n;
+                });
+                for row in 0..ROWS {
+                    pieces[row] += by[row];
+                }
+            } else {
+                by = self.range_weights(from, to);
+            }
+            let sum: u64 = by[..REGIONS].iter().sum();
+            if sum == 0 {
+                w[self.layout.of(from) as usize] += PASS;
+                if let Some(p) = self.layout.part(from) {
+                    w[REGIONS + p] += PASS;
+                }
+                continue;
+            }
+            for row in 0..ROWS {
+                w[row] += (u128::from(PASS) * u128::from(by[row]) / u128::from(sum)) as u64;
+            }
+        }
+        self.add_rows(bank, Kind::HashPieces, &pieces);
+        self.share_into(bank, kind, ns, &w);
     }
 
     /// A frame was presented: its bytes refreshed per region, the heaviest
@@ -951,12 +1202,19 @@ struct Here {
     guard_ns: Cell<u64>,
     /// Inside a timed `nothing_new`.
     probing: Cell<bool>,
+    /// Inside a timed refresh step, and the bytes it refreshed per row so
+    /// far (`Shadow::take_all` and the whole copy run on the step's thread
+    /// and spread the copying only after counting).
+    stepping: Cell<bool>,
+    step_bytes: Cell<Weights>,
 }
 
 thread_local!(static HERE: Here = const {
     Here {
         guard_ns: Cell::new(0),
         probing: Cell::new(false),
+        stepping: Cell::new(false),
+        step_bytes: Cell::new([0; ROWS]),
     }
 });
 
@@ -966,7 +1224,10 @@ thread_local!(static HERE: Here = const {
 /// split into memory of protection `asked` (kind 0x20406000). Ignored
 /// outside the title's 32-bit reservations.
 pub fn title_part(base: usize, size: usize, asked: u32) {
-    LIVE.layout.part_told(base, size, asked);
+    start();
+    if on() {
+        LIVE.layout.part_told(base, size, asked);
+    }
 }
 
 /// From `xmem`: the title reserved or allocated `[at, at + size)` with
@@ -974,12 +1235,19 @@ pub fn title_part(base: usize, size: usize, asked: u32) {
 /// `committed`: memory, not only addresses; `placeholder`: a reservation
 /// for 64 KiB pages.
 pub fn title_reserved(at: usize, size: usize, asked: u32, low32: bool, committed: bool, placeholder: bool) {
-    LIVE.layout.reserved(at, size, asked, low32, committed, placeholder);
+    start();
+    if on() {
+        LIVE.layout.reserved(at, size, asked, low32, committed, placeholder);
+    }
 }
 
-/// From `xmem`: the title freed what began at `at` (not a split or join).
-pub fn title_freed(at: usize) {
-    LIVE.layout.freed(at);
+/// From `xmem`: the title freed what began at `at` (not a split or join):
+/// released it (`released`), or decommitted it (the layout keeps it).
+pub fn title_freed(at: usize, released: bool) {
+    start();
+    if on() {
+        LIVE.layout.freed(at, released);
+    }
 }
 
 /// The reservation at `base` as the census cuts it: bytes of its lead, its
@@ -990,12 +1258,17 @@ pub fn reservation_cut(base: usize) -> Option<([usize; 3], bool)> {
 }
 
 /// A shader-visible descriptor heap in title memory.
-pub(crate) fn heap_made(start: usize, end: usize) {
-    LIVE.layout.heap_made(start, end);
+pub(crate) fn heap_made(start_at: usize, end: usize) {
+    start();
+    if on() {
+        LIVE.layout.heap_made(start_at, end);
+    }
 }
 
-pub(crate) fn heap_gone(start: usize) {
-    LIVE.layout.heap_gone(start);
+pub(crate) fn heap_gone(start_at: usize) {
+    if on() {
+        LIVE.layout.heap_gone(start_at);
+    }
 }
 
 /// In the fault handler: a store done beside the guard.
@@ -1023,17 +1296,38 @@ pub(crate) fn protected(from_block: usize, to_block: usize, ns: u64) {
 }
 
 /// A kernel asking of `[from, to)` found `found` (addresses of 4 KiB pages)
-/// in `ns`.
-pub(crate) fn kernel_asked(from: usize, to: usize, found: &[usize], ns: u64) {
+/// in `took`.
+pub(crate) fn kernel_asked(from: usize, to: usize, found: &[usize], took: std::time::Duration) {
     if on() {
-        LIVE.kernel_asked(bank(), from, to, found, ns);
+        LIVE.kernel_asked(bank(), from, to, found, took.as_nanos() as u64);
     }
 }
 
-/// Bytes `[from, to)` taken into a copy.
+/// This thread's step, if one is timed: `bytes` were refreshed in it.
+fn step_refreshed(bytes: &Weights) {
+    let _ = HERE.try_with(|h| {
+        if h.stepping.get() {
+            let mut sum = h.step_bytes.get();
+            for (s, b) in sum.iter_mut().zip(bytes) {
+                *s += b;
+            }
+            h.step_bytes.set(sum);
+        }
+    });
+}
+
+/// Bytes `[from, to)` copied whole.
 pub(crate) fn refreshed(from: usize, to: usize) {
     if on() {
-        LIVE.refreshed(bank(), from, to);
+        step_refreshed(&LIVE.refreshed(bank(), std::iter::once((from, to))));
+    }
+}
+
+/// `Shadow::take_all`'s runs `(from, to, _)`, on the step's thread before
+/// they are spread.
+pub(crate) fn refreshed_runs(runs: &[(usize, usize, bool)]) {
+    if on() {
+        step_refreshed(&LIVE.refreshed(bank(), runs.iter().map(|r| (r.0, r.1))));
     }
 }
 
@@ -1071,25 +1365,25 @@ pub(crate) fn frame_ends() {
     }
 }
 
-/// A `watch::guard` call of `[at, ..)`, timed until dropped.
+/// A `watch::guard` call of `[from, to)`, timed until dropped.
 pub(crate) struct GuardCall {
     started: Instant,
-    at: usize,
+    from: usize,
+    to: usize,
 }
 
-pub(crate) fn guard_call(at: usize) -> Option<GuardCall> {
+pub(crate) fn guard_call(from: usize, to: usize) -> Option<GuardCall> {
     on().then(|| GuardCall {
         started: Instant::now(),
-        at,
+        from,
+        to,
     })
 }
 
 impl Drop for GuardCall {
     fn drop(&mut self) {
         let ns = self.started.elapsed().as_nanos() as u64;
-        let b = bank();
-        LIVE.add_at(b, Kind::GuardCalls, self.at, 1);
-        LIVE.add_at(b, Kind::GuardNs, self.at, ns);
+        LIVE.guard_call(bank(), self.from, self.to, ns);
         let _ = HERE.try_with(|h| h.guard_ns.set(h.guard_ns.get() + ns));
     }
 }
@@ -1113,11 +1407,11 @@ pub(crate) fn probe() -> Option<Probe> {
 }
 
 impl Probe {
-    /// It answered `same` for a range from `at`: a step known to copy
-    /// nothing if so.
-    pub(crate) fn nothing_new(self, at: usize, same: bool) {
+    /// It answered `same` for `[from, to)`: a step known to copy nothing if
+    /// so.
+    pub(crate) fn nothing_new(self, from: usize, to: usize, same: bool) {
         if same {
-            LIVE.nothing_new(bank(), at, self.started.elapsed().as_nanos() as u64);
+            LIVE.nothing_new(bank(), from, to, self.started.elapsed().as_nanos() as u64);
         }
     }
 }
@@ -1139,7 +1433,11 @@ pub(crate) fn step(from: usize, to: usize) -> Option<Step> {
     if !on() {
         return None;
     }
-    let _ = HERE.try_with(|h| h.guard_ns.set(0));
+    let _ = HERE.try_with(|h| {
+        h.guard_ns.set(0);
+        h.step_bytes.set([0; ROWS]);
+        h.stepping.set(true);
+    });
     Some(Step {
         started: Instant::now(),
         from,
@@ -1150,8 +1448,16 @@ pub(crate) fn step(from: usize, to: usize) -> Option<Step> {
 impl Step {
     pub(crate) fn done(self, copied: usize) {
         let ns = self.started.elapsed().as_nanos() as u64;
-        let guard_ns = HERE.try_with(|h| h.guard_ns.replace(0)).unwrap_or(0);
-        LIVE.step(bank(), self.from, self.to, copied, ns, guard_ns);
+        let (guard_ns, bytes) = HERE
+            .try_with(|h| (h.guard_ns.replace(0), h.step_bytes.replace([0; ROWS])))
+            .unwrap_or((0, [0; ROWS]));
+        LIVE.step(bank(), (self.from, self.to), copied, ns, guard_ns, &bytes);
+    }
+}
+
+impl Drop for Step {
+    fn drop(&mut self) {
+        let _ = HERE.try_with(|h| h.stepping.set(false));
     }
 }
 
@@ -1194,78 +1500,77 @@ impl Drop for Window {
     }
 }
 
-/// Timed work of the card's copies (sends, passes): counted as it goes,
-/// its time shared at [`Timed::end`]. Inert with the census off.
-pub(crate) struct Timed {
+/// Timed work of the card's copies (sends, passes): what it does is only
+/// noted as it goes (the ranges are borrowed, not looked at); its time is
+/// read first at [`Timed::stop`] or [`Timed::end`], and only then is
+/// anything counted, so the census's own work is not in the time it
+/// shares. Inert with the census off.
+pub(crate) struct Timed<'a> {
     started: Option<Instant>,
-    weights: Weights,
+    stopped: Option<u64>,
+    /// Copies' runs: the copy's start, the runs (offsets), counted as sent
+    /// (else only weighed).
+    copies: Vec<(usize, &'a [(usize, usize)], bool)>,
+    /// Passes: kind, `[from, to)`.
+    passes: Vec<(Kind, usize, usize)>,
 }
 
-impl Timed {
-    pub(crate) fn begin() -> Timed {
+impl<'a> Timed<'a> {
+    pub(crate) fn begin() -> Timed<'a> {
         Timed {
             started: on().then(Instant::now),
-            weights: [0; ROWS],
+            stopped: None,
+            copies: Vec::new(),
+            passes: Vec::new(),
         }
     }
 
     /// Runs `ranges` (offsets) of a copy from `base` sent up: counted, and
     /// weighed by bytes.
-    pub(crate) fn sent(&mut self, base: usize, ranges: &[(usize, usize)]) {
-        if self.started.is_none() {
-            return;
-        }
-        let b = bank();
-        for &(from, to) in ranges {
-            LIVE.add_at(b, Kind::SendRuns, base + from, 1);
-            LIVE.add_range(b, Kind::SendBytes, base + from, base + to, 1, Some(&mut self.weights));
+    pub(crate) fn sent(&mut self, base: usize, ranges: &'a [(usize, usize)]) {
+        if self.started.is_some() {
+            self.copies.push((base, ranges, true));
         }
     }
 
     /// Weighed by the bytes of `ranges` of a copy from `base`, not counted.
-    pub(crate) fn weigh(&mut self, base: usize, ranges: &[(usize, usize)]) {
-        if self.started.is_none() {
-            return;
-        }
-        for &(from, to) in ranges {
-            LIVE.layout.split(base + from, base + to, |region, part, bytes| {
-                self.weights[region as usize] += bytes as u64;
-                if let Some(p) = part {
-                    self.weights[REGIONS + p] += bytes as u64;
-                }
-            });
+    pub(crate) fn weigh(&mut self, base: usize, ranges: &'a [(usize, usize)]) {
+        if self.started.is_some() {
+            self.copies.push((base, ranges, false));
         }
     }
 
-    fn pass(&mut self, kind: Kind, at: usize, pieces: u64) {
-        if self.started.is_none() {
-            return;
-        }
-        let b = bank();
-        LIVE.add_at(b, kind, at, 1);
-        if kind == Kind::HashPasses {
-            LIVE.add_at(b, Kind::HashPieces, at, pieces);
-        }
-        self.weights[LIVE.layout.of(at) as usize] += 1;
-        if let Some(p) = LIVE.layout.part(at) {
-            self.weights[REGIONS + p] += 1;
+    /// A hash pass over `pieces` 64 KiB pieces from piece `first` of a copy
+    /// of `len` bytes from `start`.
+    pub(crate) fn hash(&mut self, start: usize, len: usize, first: u32, pieces: u32) {
+        if self.started.is_some() {
+            let lo = (start / PIECE + first as usize) * PIECE;
+            let from = lo.max(start);
+            let to = (lo + pieces as usize * PIECE).min(start + len).max(from);
+            self.passes.push((Kind::HashPasses, from, to));
         }
     }
 
-    /// A hash pass from `at` over `pieces`.
-    pub(crate) fn hash(&mut self, at: usize, pieces: u32) {
-        self.pass(Kind::HashPasses, at, u64::from(pieces));
+    /// A compare pass over the declared `[from, to)`.
+    pub(crate) fn compare(&mut self, from: usize, to: usize) {
+        if self.started.is_some() {
+            self.passes.push((Kind::ComparePasses, from, to.max(from)));
+        }
     }
 
-    /// A compare pass from `at`.
-    pub(crate) fn compare(&mut self, at: usize) {
-        self.pass(Kind::ComparePasses, at, 0);
-    }
-
-    /// Its time shared into `kind`.
-    pub(crate) fn end(self, kind: Kind) {
+    /// The time read now: what is weighed after is not in it.
+    pub(crate) fn stop(&mut self) {
         if let Some(started) = self.started {
-            LIVE.share_into(bank(), kind, started.elapsed().as_nanos() as u64, &self.weights);
+            self.stopped.get_or_insert(started.elapsed().as_nanos() as u64);
+        }
+    }
+
+    /// Its time (read first, unless stopped before) shared into `kind`, then
+    /// what it noted counted.
+    pub(crate) fn end(mut self, kind: Kind) {
+        self.stop();
+        if let Some(ns) = self.stopped {
+            LIVE.recorded(bank(), &self.copies, &self.passes, kind, ns);
         }
     }
 }
@@ -1333,9 +1638,9 @@ fn heaviest_text(frames: u64, split: &[u64; REGIONS]) -> String {
     s
 }
 
-/// Line 4: the largest buckets of other memory by time.
-fn elsewhere_text(buckets: BTreeMap<usize, Bucket>, frames: f64) -> Option<String> {
-    use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+/// Line 4: the largest buckets of other memory by time; `allocation(first)`
+/// says what holds a bucket's first address.
+fn elsewhere_text(buckets: BTreeMap<usize, Bucket>, frames: f64, mut allocation: impl FnMut(usize) -> Option<String>) -> Option<String> {
     if buckets.is_empty() {
         return None;
     }
@@ -1343,10 +1648,6 @@ fn elsewhere_text(buckets: BTreeMap<usize, Bucket>, frames: f64) -> Option<Strin
     all.sort_unstable_by_key(|b| std::cmp::Reverse(b.ns));
     let mut s = String::from("region census, elsewhere (other views and other memory, steps that copied, by 64 MiB):");
     for (i, b) in all.iter().take(8).enumerate() {
-        // SAFETY: plain data, zero is a valid value; a query of our own
-        // process's address space.
-        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
-        let ok = unsafe { VirtualQuery(b.first as *const _, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } != 0;
         if i > 0 {
             s.push(';');
         }
@@ -1358,19 +1659,35 @@ fn elsewhere_text(buckets: BTreeMap<usize, Bucket>, frames: f64) -> Option<Strin
             b.bytes as f64 / 1e6 / frames,
             b.ns as f64 / 1e6 / frames
         );
-        if ok {
-            let _ = write!(
-                s,
-                " (allocation {:#x}, region {}, type {:#x}, protection {:#x})",
-                info.AllocationBase as usize,
-                mib(info.RegionSize),
-                info.Type,
-                info.Protect
-            );
+        if let Some(what) = allocation(b.first) {
+            let _ = write!(s, " ({what})");
         }
     }
     Some(s)
 }
+
+/// What Windows says holds `at` (its allocation, as first asked).
+fn allocation_of(at: usize) -> Option<String> {
+    use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+    // SAFETY: plain data, zero is a valid value; a query of our own
+    // process's address space.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let ok = unsafe { VirtualQuery(at as *const _, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } != 0;
+    ok.then(|| {
+        format!(
+            "allocation {:#x}, region {}, type {:#x}, protection {:#x}, as first asked",
+            info.AllocationBase as usize,
+            mib(info.RegionSize),
+            info.Type,
+            info.Protect
+        )
+    })
+}
+
+/// Buckets whose allocation Windows was asked about, with the answer: each
+/// 64 MiB once a run (a question can take milliseconds on a long run of
+/// pages alike), at most this many.
+const ASKED_MOST: usize = 256;
 
 /// The census lines for `frames` frames (with the frame-rate line), every
 /// counter back to 0.
@@ -1400,7 +1717,21 @@ pub(crate) fn line(frames: f64) {
         tracing::info!("{}", heaviest_text(n, &split));
     }
     let buckets = std::mem::take(&mut *LIVE.elsewhere.lock().unwrap_or_else(|e| e.into_inner()));
-    if let Some(s) = elsewhere_text(buckets, frames) {
+    static ASKED: Mutex<BTreeMap<usize, Option<String>>> = Mutex::new(BTreeMap::new());
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    let text = elsewhere_text(buckets, frames, |first| {
+        let key = first / (64 * MIB);
+        if let Some(known) = asked.get(&key) {
+            return known.clone();
+        }
+        if asked.len() >= ASKED_MOST {
+            return None;
+        }
+        let what = allocation_of(first);
+        asked.insert(key, what.clone());
+        what
+    });
+    if let Some(s) = text {
         tracing::info!("{s}");
     }
 }
@@ -1555,7 +1886,7 @@ mod tests {
             c.protected(i % 5, at, at + n * BLOCK, 1000);
             blocks += n as u64;
             let len = (next(&mut s) % (3 * MIB as u64) + 1) as usize;
-            c.refreshed(i % 3, at, at + len);
+            c.refreshed(i % 3, std::iter::once((at, at + len)));
             bytes += len as u64;
         }
         let t = c.take();
@@ -1672,7 +2003,7 @@ mod tests {
         ];
         for frame in frames {
             for (at, len) in frame {
-                c.refreshed(0, at, at + len);
+                c.refreshed(0, std::iter::once((at, at + len)));
             }
             c.frame_ends();
         }
@@ -1691,13 +2022,18 @@ mod tests {
         game(&l);
         l.heap_gone(BASE + 2 * MIB);
         assert_eq!(l.of(BASE + 2 * MIB), Region::ReservationLead);
-        l.freed(BASE);
+        // A decommit changes nothing; a release does.
+        l.freed(BASE, false);
+        l.freed(0x100_0000_0000, false);
+        assert_eq!(l.of(BASE + 40 * MIB), Region::ReservationWc);
+        assert_eq!(l.of(0x100_0000_0000), Region::Pool, "a decommit at the pool's start leaves the pool");
+        l.freed(BASE, true);
         assert_eq!(l.of(BASE + 40 * MIB), Region::OtherWatched);
         assert_eq!(l.part(BASE), None);
         assert_eq!(l.cut(BASE), None);
-        l.freed(0x100_0000_0000);
-        l.freed(0x200_0000_0000);
-        l.freed(0x300_0000_0000);
+        l.freed(0x100_0000_0000, true);
+        l.freed(0x200_0000_0000, true);
+        l.freed(0x300_0000_0000, true);
         for at in [0x100_0000_0000, 0x200_0000_0000, 0x300_0000_0000] {
             assert_eq!(l.of(at), Region::OtherWatched);
         }
@@ -1712,8 +2048,10 @@ mod tests {
         game(&c.layout);
         let found = [BASE + 37 * MIB, BASE + 37 * MIB + 4096, BASE + 38 * MIB, BASE + 90 * MIB];
         c.kernel_asked(0, BASE + 36 * MIB, BASE + 92 * MIB, &found, 56_000);
-        c.step(1, BASE + 84 * MIB, BASE + 86 * MIB, 4096, 500, 100);
-        c.nothing_new(2, 0x5000, 70);
+        // Across the wc / cached edge, nothing refreshed: shared by the
+        // range's bytes, 1 MiB either side.
+        c.step(1, (BASE + 84 * MIB, BASE + 86 * MIB), 4096, 500, 100, &[0; ROWS]);
+        c.nothing_new(2, 0x5000, 0x6000, 70);
         let t = c.take();
         let row = |r: Region| t[r as usize];
         assert_eq!(row(Region::ReservationLead)[Kind::Askings as usize], 1);
@@ -1727,8 +2065,142 @@ mod tests {
         assert_eq!(row(Region::ReservationWc)[Kind::AskNs as usize], 47_000);
         assert_eq!(row(Region::ReservationWc)[Kind::StepsAcross as usize], 1);
         assert_eq!(row(Region::ReservationWc)[Kind::StepsCopied as usize], 1);
-        assert_eq!(row(Region::ReservationWc)[Kind::StepGuardNs as usize], 100);
+        assert_eq!(row(Region::ReservationWc)[Kind::StepGuardNs as usize], 50);
+        assert_eq!(row(Region::ReservationCached)[Kind::StepGuardNs as usize], 50);
+        assert_eq!(row(Region::ReservationWc)[Kind::StepNs as usize], 250);
+        assert_eq!(row(Region::ReservationCached)[Kind::StepNs as usize], 250);
+        // Counted where it begins.
+        assert_eq!(row(Region::ReservationWc)[Kind::Steps as usize], 1);
+        assert_eq!(row(Region::ReservationCached)[Kind::Steps as usize], 0);
         assert_eq!(row(Region::OtherWatched)[Kind::StepsNothing as usize], 1);
         assert_eq!(row(Region::OtherWatched)[Kind::StepNs as usize], 70);
+    }
+
+    /// The game's own case: the title's buffer from +11 MiB to the
+    /// reservation's end, refreshed in its wc and cached parts.
+    #[test]
+    fn a_step_across_parts_shares_its_time_by_the_bytes_it_refreshed() {
+        let c = Box::new(Census::new());
+        game(&c.layout);
+        let bytes = c.refreshed(0, [(BASE + 40 * MIB, BASE + 43 * MIB), (BASE + 90 * MIB, BASE + 91 * MIB)].into_iter());
+        c.step(0, (BASE + 11 * MIB, BASE + 185 * MIB), 4 * MIB, 1000, 400, &bytes);
+        let t = c.take();
+        let at = |row: usize, k: Kind| t[row][k as usize];
+        let (wc, cached, lead) = (Region::ReservationWc as usize, Region::ReservationCached as usize, Region::ReservationLead as usize);
+        assert_eq!((at(wc, Kind::StepNs), at(cached, Kind::StepNs), at(lead, Kind::StepNs)), (750, 250, 0));
+        assert_eq!((at(wc, Kind::StepGuardNs), at(cached, Kind::StepGuardNs)), (300, 100));
+        // The parts: the 47 MiB part (row 3) and the 100 MiB part (row 4).
+        assert_eq!((at(REGIONS + 3, Kind::StepNs), at(REGIONS + 4, Kind::StepNs), at(REGIONS + 2, Kind::StepNs)), (750, 250, 0));
+        // Counted once, where it begins, and across.
+        assert_eq!((at(lead, Kind::Steps), at(lead, Kind::StepsAcross), at(wc, Kind::Steps)), (1, 1, 0));
+        // Nothing refreshed: by the range's bytes, 27 / 47 / 100.
+        c.step(0, (BASE + 11 * MIB, BASE + 185 * MIB), 0, 174_000, 0, &[0; ROWS]);
+        let t = c.take();
+        assert_eq!(
+            [lead, wc, cached].map(|r| t[r][Kind::StepNs as usize]),
+            [27_000, 47_000, 100_000]
+        );
+        // A guard call over the same range: the same.
+        c.guard_call(0, BASE + 11 * MIB, BASE + 185 * MIB, 174_000);
+        let t = c.take();
+        assert_eq!([lead, wc, cached].map(|r| t[r][Kind::GuardNs as usize]), [27_000, 47_000, 100_000]);
+        assert_eq!(t[lead][Kind::GuardCalls as usize], 1);
+        // One inside a part: all of it there.
+        c.step(0, (BASE + 40 * MIB, BASE + 41 * MIB), 0, 900, 0, &[0; ROWS]);
+        assert_eq!(c.take()[wc][Kind::StepNs as usize], 900);
+    }
+
+    #[test]
+    fn ranges_looked_at_once_match_ranges_cut_one_by_one() {
+        let c = Box::new(Census::new());
+        game(&c.layout);
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        for round in 0..200 {
+            // A copy from near an edge, with sorted and unsorted runs.
+            let anchors = [BASE, BASE + 3 * MIB, BASE + 38 * MIB, BASE + 85 * MIB, 0x100_0000_0000];
+            let base = anchors[round % anchors.len()].saturating_sub(2 * MIB);
+            let span = if round % 3 == 0 { 64 << 10 } else { 4 * MIB };
+            let mut runs: Vec<(usize, usize)> = (0..(next(&mut s) % 20 + 1))
+                .map(|_| {
+                    let a = (next(&mut s) % span as u64) as usize;
+                    (a, a + (next(&mut s) % (512 << 10) as u64) as usize)
+                })
+                .collect();
+            if round % 2 == 0 {
+                runs.sort_unstable();
+            }
+            let (mut n, mut b) = ([0; ROWS], [0; ROWS]);
+            c.ranges(base, runs.iter().copied(), &mut n, &mut b);
+            let (mut n2, mut b2) = ([0u64; ROWS], [0u64; ROWS]);
+            for &(x, y) in runs.iter().filter(|r| r.0 < r.1) {
+                let first = c.layout.of(base + x) as usize;
+                n2[first] += 1;
+                if let Some(p) = c.layout.part(base + x) {
+                    n2[REGIONS + p] += 1;
+                }
+                let w = c.range_weights(base + x, base + y);
+                for row in 0..ROWS {
+                    b2[row] += w[row];
+                }
+            }
+            assert_eq!((n, b), (n2, b2), "round {round}: {runs:?}");
+        }
+    }
+
+    #[test]
+    fn sends_and_passes_are_counted_where_they_lie() {
+        let c = Box::new(Census::new());
+        game(&c.layout);
+        let inside = [(40 * MIB, 41 * MIB), (42 * MIB, 43 * MIB)];
+        let across = [(84 * MIB, 86 * MIB), (90 * MIB, 91 * MIB)];
+        let weighed = [(0x10_0000, 0x20_0000)];
+        let copies: [(usize, &[(usize, usize)], bool); 3] = [(BASE, &inside, true), (BASE, &across, true), (0x100_0000_0000, &weighed, false)];
+        let passes = [
+            (Kind::HashPasses, BASE + 84 * MIB, BASE + 86 * MIB),
+            (Kind::ComparePasses, BASE + 40 * MIB, BASE + 41 * MIB),
+        ];
+        c.recorded(0, &copies, &passes, Kind::SendNs, 1_000_000);
+        let t = c.take();
+        let at = |r: Region, k: Kind| t[r as usize][k as usize];
+        use Region::{Pool, ReservationCached as Cached, ReservationWc as Wc};
+        assert_eq!((at(Wc, Kind::SendRuns), at(Cached, Kind::SendRuns), at(Pool, Kind::SendRuns)), (3, 1, 0));
+        assert_eq!((at(Wc, Kind::SendBytes), at(Cached, Kind::SendBytes)), (3 * MIB as u64, 2 * MIB as u64));
+        assert_eq!((at(Wc, Kind::HashPieces), at(Cached, Kind::HashPieces)), (16, 16));
+        assert_eq!((at(Wc, Kind::HashPasses), at(Cached, Kind::HashPasses)), (1, 0));
+        assert_eq!(at(Wc, Kind::ComparePasses), 1);
+        assert_eq!(Region::ALL.iter().map(|&r| at(r, Kind::SendNs)).sum::<u64>(), 1_000_000);
+        // The pool's weighed bytes take a share, uncounted.
+        assert!(at(Pool, Kind::SendNs) > 0 && at(Cached, Kind::SendNs) > 0);
+        // A hash pass from a copy that does not begin on a piece: its pieces
+        // as the card cuts them (pieces 0 to 2 of a copy 100 bytes before
+        // the wc part: one before the edge, two after).
+        let start = BASE + 85 * MIB - 100;
+        let mut timed = Timed {
+            started: Some(Instant::now()),
+            stopped: None,
+            copies: Vec::new(),
+            passes: Vec::new(),
+        };
+        timed.hash(start, 4 * MIB, 0, 3);
+        c.recorded(0, &[], &timed.passes, Kind::PassNs, 10);
+        let t = c.take();
+        assert_eq!((t[Wc as usize][Kind::HashPieces as usize], t[Cached as usize][Kind::HashPieces as usize]), (1, 2));
+    }
+
+    #[test]
+    fn slots_that_cannot_be_kept_are_counted() {
+        let l = Layout::new();
+        for i in 0..HEAPS + 2 {
+            l.heap_made(0x1000_0000 + i * MIB, 0x1000_0000 + i * MIB + 4096);
+        }
+        for i in 0..VIEWS + 1 {
+            l.reserved(0x100_0000_0000 + i * GIB, MIB, 4, false, false, true);
+        }
+        assert!(l.text().contains("not kept: 2 heaps, 0 reservations, 1 placeholders, 0 parts"), "{}", l.text());
+        // A freed slot is used again, and looked at.
+        l.heap_gone(0x1000_0000);
+        l.heap_made(0x2000_0000, 0x2000_1000);
+        assert_eq!(l.of(0x2000_0000), Region::Heap);
+        assert_eq!(l.of(0x1000_0000 + (HEAPS + 1) * MIB), Region::OtherWatched, "not kept");
     }
 }

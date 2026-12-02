@@ -1090,7 +1090,7 @@ pub(crate) fn host() -> Option<&'static Host> {
 
 fn create() -> anyhow::Result<Host> {
     #[cfg(feature = "diagnostics")]
-    crate::region::start();
+    crate::region::announce();
     // SAFETY: plain D3D12 object creation with valid descriptions.
     unsafe {
         // The debug layer only in builds with diagnostics.
@@ -5484,7 +5484,7 @@ impl Host {
                         CARD_PASSES[1].fetch_add(runs.iter().map(|r| u64::from(r.pieces)).sum::<u64>(), Ordering::Relaxed);
                         #[cfg(feature = "diagnostics")]
                         for run in &runs {
-                            census_hash.hash(shadow.span().0 as usize + run.from as usize, run.pieces);
+                            census_hash.hash(shadow.span().0 as usize, shadow.span().1 as usize, run.first, run.pieces);
                         }
                         for run in runs {
                             card_pass(list, &run, size as u32, 0, 0);
@@ -5668,7 +5668,7 @@ impl Host {
                         card_pass(list, &r.span, size as u32, r.at, mode);
                         CARD_PASSES[2].fetch_add(1, Ordering::Relaxed);
                         #[cfg(feature = "diagnostics")]
-                        census_compare.compare(r.declared.0);
+                        census_compare.compare(r.declared.0, r.declared.1);
                     }
                     #[cfg(feature = "diagnostics")]
                     census_compare.end(crate::region::Kind::PassNs);

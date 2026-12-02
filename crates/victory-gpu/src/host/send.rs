@@ -354,6 +354,8 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
     STATS[3].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
     #[cfg(feature = "diagnostics")]
     {
+        // (The time read before the census weighs anything.)
+        census.stop();
         for (shadow, ranges) in dirty {
             census.weigh(shadow.span().0 as usize, ranges);
         }

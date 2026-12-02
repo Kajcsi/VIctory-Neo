@@ -1428,36 +1428,58 @@ profiler, and A/B switches that flip while the game runs.
 
 48. **A census of the memory the copies' work lies in** (2 December;
     diagnostics builds only, `VICTORY_REGION_CENSUS=1`, off by default; a
-    release build has none of it). The frame line says how long refreshes,
-    guards, askings, sends up to the card and the card's passes take; the
-    census says in which memory: the shader-visible descriptor heaps, the
-    title's 185 MiB reservation of 32-bit graphics memory cut as the title
-    asks for it (the lead of 10 + 1 + 27 MiB, the 47 MiB write-combined part,
-    the 100 MiB cached part, and each of its five parts on a line of their
-    own), the pool (the largest committed write-combined allocation of 1 GiB
-    or more), the arena (the first placeholder of 4 GiB or more with a GPU
-    protection bit), the title's other placeholders and other memory. Up to
-    four lines each second beside the diagnostics' own, `key=value` per region, and a
-    layout line when the layout changes; `censum.py` (outside the
-    repository) reads them inside the bench's window, checks their sums
-    against the log's own counts and prints how much of the frame line's
-    parts the census covers. Times shared out (a flush's wall time by the
-    steps' time, an asking's by the bytes asked, sends by bytes, passes by
-    number) are estimates and the lines say so. After
+    release build has none of it, and with the switch off a diagnostics
+    build keeps nothing and reads no clock for it). The frame line says how
+    long refreshes, guards, askings, sends up to the card and the card's
+    passes take; the census says in which memory: the shader-visible
+    descriptor heaps, the title's 185 MiB reservation of 32-bit graphics
+    memory cut as the title asks for it (the lead of 10 + 1 + 27 MiB, the
+    47 MiB write-combined part, the 100 MiB cached part, and each of its five
+    parts on a line of their own), the pool (the largest committed
+    write-combined allocation of 1 GiB or more), the arena (the first
+    placeholder of 4 GiB or more with a GPU protection bit), the title's
+    other placeholders and other memory. In the game a descriptor heap of
+    38 MiB covers the reservation's whole lead, so the "heap" row is the lead
+    and the "reservation lead" row stays 0. Up to four lines each second
+    beside the diagnostics' own, `key=value` per region, and a layout line
+    when the layout changes (with what could not be kept for want of a
+    slot); `censum.py` (outside the repository) reads them inside the bench's
+    window, checks their sums against the log's own counts, prints how much
+    of the frame line's parts the census covers and reads three gates. Times
+    shared out are estimates and the lines say so: a flush's wall time by
+    the steps' time, an asking's by the bytes asked, sends by bytes, passes
+    by their bytes (hash passes by their pieces), and the time of a step or
+    guard call that crosses a region's edge by the bytes it refreshed there
+    (by its range's bytes when it copied nothing). After
     SandBar-developer/VIctory-SandBar 77722f79 (refreshes and guards by
     region) and d8275266 (the copy counter), GPL-3.0: the ideas only.
-    **Measured**, one smoke run only (150 s at 1440, DLSS performance, the
-    opening cutscene; the bench's window is not reached in 150 s, so no gate
-    is decided by it): it starts and reaches the world, and the layout is as
-    the title asks: the reservation 185 MiB with parts 10 / 1 / 27 / 47 /
-    100 MiB "as the title asked", a descriptor heap of 38 MiB over the whole
-    lead, a pool of 2,199 MiB, an arena of 24 GiB. Against the log's own
-    counts over the same spans: guard faults 317.2 a frame against 317.3,
-    kernel askings 231.3 against 231.3, bytes refreshed equal once both are
-    in MB of 10^6 bytes; blocks made read-only 271 against 499, which found
-    a second protection site not counted (counted since, not yet run). The
-    shared times cover the refreshes' 11.5 ms all but 0.01 ms, 2.7 of the
-    3.0 ms of the submission's asking and 3.4 of the 7.0 ms "for copies in
-    the card's memory" (the rest of that part is not sends or passes). A
-    release build has none of it (the text "region census" is not in its
-    executable).
+    **Measured**, first round (build aabdcaa5, standing at 1440 in the
+    bench's window, two runs each way; numbers in `docs/memory.md`): every
+    sum check within 0.1 % (guard faults, blocks made read-only, kernel
+    askings, MB refreshed); the shared times cover the frame line's
+    refreshes whole, 86 % of the submission's asking and 75 % of "for copies
+    in the card's memory". It cost 2.45 ms of the submitting thread's
+    preparing a frame (27.4 against 24.95 ms) and about 2.6 frames a second.
+    Gates: G-d no (the 47 MiB part 0.06 ms of the submitting thread, 0.12 ms
+    by MB, against 3.0; `VICTORY_PORT_CONSTANTS=1` took 9.75 ms off against
+    the census runs, 7.30 ms against the flag-off runs), G-c go (760 faults
+    and stores a frame in other placeholders; the arena's own level not
+    shown), G-b reopen (the pool 4.89 ms). That round booked a step's time
+    at its first byte, which left the write-combined and cached parts almost
+    none of the refreshes' time, and counted the 18,000 runs a frame sent up
+    from the cached part inside the time it shares. The second round (this
+    entry's code) shares a crossing step's time by bytes, reads the clock
+    before it counts sends and passes, classifies a copy at once when it lies
+    in one region, changes the layout only on a release (not a decommit),
+    asks Windows about an "elsewhere" bucket once a run, and keeps up to 16
+    heaps. **Smoke run** of the second round (150 s at 1440, DLSS performance, the
+    census on; the opening cutscene, so the bench's window is not reached and
+    neither a gate nor the census's cost is read from it): it starts and
+    reaches the world; the layout is as the title asks (185 MiB, parts 10 /
+    1 / 27 / 47 / 100 MiB "as the title asked", a heap of 38 MiB over the
+    lead, a pool of 2,199 MiB, an arena of 24 GiB, nothing left unkept); the
+    four sum checks hold within 0.02 %; the 47 MiB part now takes 0.31 ms of
+    the submitting thread's refreshes and the cached part 1.17 ms (0.006 and
+    0.002 ms in the first round's smoke run). The second round's bench
+    numbers and its own cost are not measured yet. A release build has none
+    of it (the text "region census" is not in its executable).

@@ -4752,7 +4752,7 @@ impl Shadow {
         #[cfg(feature = "diagnostics")]
         if let Some(probe) = crate::region::probe() {
             let same = self.nothing_new(address, len);
-            probe.nothing_new(address.max(self.start as usize), same);
+            probe.nothing_new(address.max(self.start as usize), (address + len).min((self.start + self.len) as usize), same);
             return same;
         }
         if self.place.is_some() {
@@ -4946,6 +4946,10 @@ impl Shadow {
         const LONG: usize = 1 << 20;
         const PART: usize = 256 << 10;
         let bytes = runs.iter().map(|r| r.1 - r.0).sum();
+        // (Counted here, on the refresh step's thread, before the runs are
+        // spread over others.)
+        #[cfg(feature = "diagnostics")]
+        crate::region::refreshed_runs(&runs);
         if bytes < LONG || !crate::watch::light() {
             for (from, to, known) in runs {
                 self.take(from, to, known);
@@ -5053,8 +5057,6 @@ impl Shadow {
     /// Copies title memory `[from, to)` (inside the buffer) into the copy;
     /// `known`: the copy held it before ([`send_changed`]).
     fn take(&self, from: usize, to: usize, known: bool) -> usize {
-        #[cfg(feature = "diagnostics")]
-        crate::region::refreshed(from, to);
         thread_local! {
             /// A page of title memory, as read.
             static TITLE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
