@@ -988,6 +988,8 @@ impl Drop for Heap {
         let at = std::ptr::from_ref::<Heap>(self) as usize;
         let mut heaps = SHADER_HEAPS.write().unwrap_or_else(|e| e.into_inner());
         heaps.retain(|&(_, _, h)| h != at);
+        #[cfg(feature = "diagnostics")]
+        crate::region::heap_gone(self.start as usize);
     }
 }
 
@@ -2188,6 +2190,8 @@ pub(crate) extern "system" fn create_heap(
         let at = std::ptr::from_ref::<Heap>(&heap) as usize;
         let mut heaps = SHADER_HEAPS.write().unwrap_or_else(|e| e.into_inner());
         heaps.push((start, start + size, at));
+        #[cfg(feature = "diagnostics")]
+        crate::region::heap_made(start as usize, (start + size) as usize);
     }
     #[cfg(not(windows))]
     let _ = visible;

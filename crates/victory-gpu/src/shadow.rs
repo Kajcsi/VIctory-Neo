@@ -4748,6 +4748,13 @@ impl Shadow {
     /// nothing, and knows it without asking anything
     /// (`crate::watch::nothing_new`). `false` if it would have to ask.
     pub(crate) fn nothing_new(&self, address: usize, len: usize) -> bool {
+        // (The region census times it, as a refresh step when it is one.)
+        #[cfg(feature = "diagnostics")]
+        if let Some(probe) = crate::region::probe() {
+            let same = self.nothing_new(address, len);
+            probe.nothing_new(address.max(self.start as usize), same);
+            return same;
+        }
         if self.place.is_some() {
             return true;
         }
@@ -4800,6 +4807,8 @@ impl Shadow {
         crate::copystat::add(crate::copystat::C::WholeBytes, (to - from) as u64);
         #[cfg(feature = "diagnostics")]
         let started = std::time::Instant::now();
+        #[cfg(feature = "diagnostics")]
+        crate::region::refreshed(from, to);
         self.copy(from, to);
         #[cfg(feature = "diagnostics")]
         crate::copystat::whole(from, to - from, started.elapsed().as_micros() as u64);
@@ -5044,6 +5053,8 @@ impl Shadow {
     /// Copies title memory `[from, to)` (inside the buffer) into the copy;
     /// `known`: the copy held it before ([`send_changed`]).
     fn take(&self, from: usize, to: usize, known: bool) -> usize {
+        #[cfg(feature = "diagnostics")]
+        crate::region::refreshed(from, to);
         thread_local! {
             /// A page of title memory, as read.
             static TITLE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };

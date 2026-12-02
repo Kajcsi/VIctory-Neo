@@ -1089,6 +1089,8 @@ pub(crate) fn host() -> Option<&'static Host> {
 }
 
 fn create() -> anyhow::Result<Host> {
+    #[cfg(feature = "diagnostics")]
+    crate::region::start();
     // SAFETY: plain D3D12 object creation with valid descriptions.
     unsafe {
         // The debug layer only in builds with diagnostics.
@@ -5388,6 +5390,8 @@ impl Host {
                     // card do them one after the other.
                     let mut sent = Vec::new();
                     let mut transitioned = Vec::new();
+                    #[cfg(feature = "diagnostics")]
+                    let mut census_sends = crate::region::Timed::begin();
                     if let Some(own) = &own {
                         // Only the private snapshot is immutable for the entire
                         // asynchronous transfer. Keep shared staging on DIRECT.
@@ -5417,6 +5421,8 @@ impl Host {
                         crate::shadow::CARD_STATS[1].fetch_add(ranges.len() as u64, Ordering::Relaxed);
                         #[cfg(feature = "diagnostics")]
                         traffic::moved(traffic::UP, shadow.span(), ranges.iter().copied());
+                        #[cfg(feature = "diagnostics")]
+                        census_sends.sent(shadow.span().0 as usize, ranges);
                         if own.is_none() && before.is_some() && !ranges.is_empty() {
                             let raw = shadow.buffer.as_raw();
                             if !transitioned.contains(&raw) {
@@ -5429,6 +5435,10 @@ impl Host {
                             }
                         }
                     }
+                    #[cfg(feature = "diagnostics")]
+                    census_sends.end(crate::region::Kind::SendNs);
+                    #[cfg(feature = "diagnostics")]
+                    let mut census_hash = crate::region::Timed::begin();
                     if !sent.is_empty() {
                         list.ResourceBarrier(&sent);
                     }
@@ -5472,10 +5482,16 @@ impl Host {
                         };
                         CARD_PASSES[0].fetch_add(runs.len() as u64, Ordering::Relaxed);
                         CARD_PASSES[1].fetch_add(runs.iter().map(|r| u64::from(r.pieces)).sum::<u64>(), Ordering::Relaxed);
+                        #[cfg(feature = "diagnostics")]
+                        for run in &runs {
+                            census_hash.hash(shadow.span().0 as usize + run.from as usize, run.pieces);
+                        }
                         for run in runs {
                             card_pass(list, &run, size as u32, 0, 0);
                         }
                     }
+                    #[cfg(feature = "diagnostics")]
+                    census_hash.end(crate::region::Kind::PassNs);
                     list.Close()?;
                     self.queue.ExecuteCommandLists(&[Some(list.cast()?)]);
                     Ok(())
@@ -5632,6 +5648,8 @@ impl Host {
                     list.SetPipelineState(&work.pso);
                     list.SetComputeRootUnorderedAccessView(3, work.differs.0.GetGPUVirtualAddress());
                     let mut last_bound = (0u64, 0u64);
+                    #[cfg(feature = "diagnostics")]
+                    let mut census_compare = crate::region::Timed::begin();
                     for r in plan.ranges.iter().filter(|r| r.compared) {
                         let (Some(before_gpu), size) = (r.shadow.card_before_gpu(), r.shadow.card_hash_size()) else {
                             continue;
@@ -5649,7 +5667,11 @@ impl Host {
                         let mode = if r.lazy || flown && !r.picked { 2 } else { 1 };
                         card_pass(list, &r.span, size as u32, r.at, mode);
                         CARD_PASSES[2].fetch_add(1, Ordering::Relaxed);
+                        #[cfg(feature = "diagnostics")]
+                        census_compare.compare(r.declared.0);
                     }
+                    #[cfg(feature = "diagnostics")]
+                    census_compare.end(crate::region::Kind::PassNs);
                     list.Close()?;
                     list.cast()
                 })()
@@ -6809,6 +6831,8 @@ impl Host {
             ranges.extend(spans.iter().filter(|s| s.0.asked_ahead()).map(|s| (s.1, s.2)));
             SPLIT[8].fetch_add(split.so_far(), Ordering::Relaxed);
             stage.next("submit: asking the write watch");
+            #[cfg(feature = "diagnostics")]
+            let census = crate::region::asking();
             match asked_first {
                 // Begun beside the first steps: waited for here. Made again,
                 // whole, if flights were waited for or settled since (what
@@ -6827,6 +6851,8 @@ impl Host {
                 }
                 None => crate::watch::ask_once(&batch.ranges),
             }
+            #[cfg(feature = "diagnostics")]
+            drop(census);
             split.part(0);
             stage.next("submit: title bytes under flights' writes");
             // Behind flights: the title wrote memory that a flight's shaders
@@ -9057,6 +9083,10 @@ impl HostList {
         let (mut copies, mut refreshes, mut refreshed) = (0u64, 0u64, 0u64);
         for (i, step) in self.deferred().copies.iter().enumerate() {
             if matches!(step, Step::Copy(..) | Step::Fill(..)) && taken(i) {
+                #[cfg(feature = "diagnostics")]
+                if let &Step::Copy(_, src, _) | &Step::Fill(_, src, _, _) = step {
+                    crate::region::left_to_card(src);
+                }
                 continue;
             }
             let (started, copied) = match step {
@@ -9074,6 +9104,8 @@ impl HostList {
                         crate::heap_marks::prep_wrote();
                     }
                     crate::port::copied(dst, src, len);
+                    #[cfg(feature = "diagnostics")]
+                    crate::region::copied(dst, src, len);
                     copy_mapped(dst as *mut u8, src as *const u8, len, true);
                     // With the submission's one asking: the journal learns it.
                     crate::watch::wrote(dst, len);
@@ -9090,6 +9122,8 @@ impl HostList {
                         copies += 1;
                     }
                     crate::port::filled(src, len);
+                    #[cfg(feature = "diagnostics")]
+                    crate::region::filled(src, len);
                     if wide_fills() {
                         batch.fills.push((dst, src, len));
                         bytes += len as u64;
@@ -9835,6 +9869,8 @@ impl Batch {
         if let Some(moved) = self.refreshes.get(at) {
             self.index.insert(std::sync::Arc::as_ptr(&moved.0) as usize, at);
         }
+        #[cfg(feature = "diagnostics")]
+        let _census = crate::region::refreshes();
         let started = std::time::Instant::now();
         if !(crate::watch::light() && shadow.nothing_new(from, to - from)) {
             Self::update(&shadow, from, to);
@@ -9849,7 +9885,13 @@ impl Batch {
     fn update(shadow: &crate::shadow::Shadow, from: usize, to: usize) {
         let started = std::time::Instant::now();
         let _one = crate::timeline::span("a copy's refresh");
+        #[cfg(feature = "diagnostics")]
+        let census = crate::region::step(from, to);
         let copied = shadow.update(from, to - from);
+        #[cfg(feature = "diagnostics")]
+        if let Some(census) = census {
+            census.done(copied);
+        }
         let us = started.elapsed().as_micros() as u64;
         // For the long frames' line: the copies of 256 KiB and more, whole ranges and parts.
         if copied >= 256 << 10 {
@@ -9924,6 +9966,8 @@ impl Batch {
         FLUSHES[0].fetch_add(1, Ordering::Relaxed);
         FLUSHES[1].fetch_add(spans.len() as u64, Ordering::Relaxed);
         let _flush = crate::timeline::span("refreshes of copies");
+        #[cfg(feature = "diagnostics")]
+        let _census = crate::region::refreshes();
         let started = std::time::Instant::now();
         let before = [0, 2].map(|i| PREPARING[i].load(Ordering::Relaxed));
         // Those known to copy nothing are said so here, unless they are very
@@ -9995,6 +10039,8 @@ impl Batch {
         for (shadow, from, to) in &due {
             self.ahead.insert(std::sync::Arc::as_ptr(shadow) as usize, (*from, *to));
         }
+        #[cfg(feature = "diagnostics")]
+        let _census = crate::region::refreshes();
         let started = std::time::Instant::now();
         let before = PREPARING[0].load(Ordering::Relaxed);
         crate::shadow::wide_each(due.len(), move |i| {
@@ -10061,7 +10107,11 @@ impl Batch {
         }
         let (began, all) = (std::time::Instant::now(), self.refreshes.len());
         let _flush = crate::timeline::span("refreshes of copies");
+        #[cfg(feature = "diagnostics")]
+        let census = crate::region::refreshes();
         self.flush_all();
+        #[cfg(feature = "diagnostics")]
+        drop(census);
         SPLIT[6].fetch_add(began.elapsed().as_nanos() as u64, Ordering::Relaxed);
         FLUSHES[0].fetch_add(1, Ordering::Relaxed);
         FLUSHES[1].fetch_add(all as u64, Ordering::Relaxed);
@@ -10978,6 +11028,8 @@ impl Meter {
         tracing::debug!(target: "victory_gpu::frame", token = crate::frame::current(), "present");
         #[cfg(feature = "diagnostics")]
         crate::copystat::presented();
+        #[cfg(feature = "diagnostics")]
+        crate::region::frame_ends();
         self.frames += 1;
         #[cfg(feature = "diagnostics")]
         {
@@ -11041,6 +11093,8 @@ impl Meter {
         crate::heap_marks::line(frames);
         #[cfg(feature = "diagnostics")]
         split_line(frames);
+        #[cfg(feature = "diagnostics")]
+        crate::region::line(frames);
         {
             let [passes, pieces, compares] = [0, 1, 2].map(|i| CARD_PASSES[i].swap(0, Ordering::Relaxed) as f64 / frames);
             let wc_left = crate::shadow::WC_LEFT.swap(0, Ordering::Relaxed) as f64 / 1e6 / frames;

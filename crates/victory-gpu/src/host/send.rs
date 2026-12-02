@@ -255,6 +255,8 @@ fn pack_copy_tasks(moves: &[(usize, usize, usize)]) -> (Vec<(usize, usize, usize
 /// Takes what `dirty` sends up out of the CPU sides.
 pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, usize)>)]) -> Option<Own> {
     let began = std::time::Instant::now();
+    #[cfg(feature = "diagnostics")]
+    let mut census = crate::region::Timed::begin();
     pass(host)?;
     // Runs of whole words of the copy: only those are pairs. (A byte beside
     // them in a word may be the card's.)
@@ -350,6 +352,13 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
     STATS[1].fetch_add(moves.len() as u64, Ordering::Relaxed);
     STATS[2].fetch_add(total_pair_words, Ordering::Relaxed);
     STATS[3].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+    #[cfg(feature = "diagnostics")]
+    {
+        for (shadow, ranges) in dirty {
+            census.weigh(shadow.span().0 as usize, ranges);
+        }
+        census.end(crate::region::Kind::SendNs);
+    }
     Some(Own { memory, copies, used: at })
 }
 

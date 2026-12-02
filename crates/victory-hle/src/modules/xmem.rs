@@ -163,6 +163,10 @@ pub extern "system" fn XMemVirtualAlloc(
             // sub-regions of a shared placed buffer).
             if !base.is_null() {
                 note_gpu_protection(base as usize, size, asked);
+                // The region census: a part of the title's 32-bit
+                // reservation, as it asked for it.
+                #[cfg(feature = "diagnostics")]
+                victory_gpu::region::title_part(base as usize, size, asked);
             }
             return base;
         }
@@ -276,6 +280,17 @@ pub extern "system" fn XMemVirtualAlloc(
     // makes a placeholder of it all the same.)
     if !at.is_null() && constrained && kind & MEM_COMMIT == 0 && flags & ADDRESS_32BIT != 0 {
         LOW_RESERVATIONS.lock().unwrap_or_else(|e| e.into_inner()).push((at as usize, size));
+    }
+    #[cfg(feature = "diagnostics")]
+    if !at.is_null() {
+        victory_gpu::region::title_reserved(
+            at as usize,
+            size,
+            asked,
+            constrained && flags & ADDRESS_32BIT != 0,
+            kind & MEM_COMMIT != 0,
+            placeholder,
+        );
     }
     note_protection(asked, kind, flags, at as usize, size);
     at
@@ -2939,6 +2954,8 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
     // Splitting and joining placeholders changes nothing they show.
     if kind & (MEM_PRESERVE_PLACEHOLDER | MEM_COALESCE_PLACEHOLDERS) == 0 {
         victory_gpu::title_memory_freed(address as usize, size);
+        #[cfg(feature = "diagnostics")]
+        victory_gpu::region::title_freed(address as usize);
     }
     // SAFETY: the title's own arguments.
     let ok = unsafe { VirtualFree(address, size, kind) };
@@ -3208,6 +3225,33 @@ mod tests {
         unsafe { at(3).cast::<u32>().write(7) };
         assert_eq!(XMemMapPhysicalPages(base, 4, std::ptr::null()), base);
         assert_eq!(XMemFreePhysicalPages(4, pages.as_ptr()), 1);
+    }
+
+    /// As the title makes its 32-bit graphics heap (`victory_gpu`'s
+    /// `port`): one reservation (kind 0x42000, flags 7), split into
+    /// placeholders, each made graphics memory of its own protection (kind
+    /// 0x20406000, flags 0x27). The census's cut follows the protections.
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn the_titles_split_reaches_the_census() {
+        const K: usize = 64 << 10;
+        let base = XMemVirtualAlloc(std::ptr::null_mut(), 6 * K, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, GRAPHICS | ADDRESS_32BIT, PAGE_NOACCESS);
+        assert!(!base.is_null() && (base as usize) < 1 << 32);
+        assert_eq!(victory_gpu::region::reservation_cut(base as usize), Some(([6 * K, 0, 0], false)));
+        // Read-only on the GPU, then write-combined twice, then cached.
+        let parts = [(0, 1, 0x8004), (1, 1, 0x404), (2, 2, 0x404), (4, 2, 0x4)];
+        for &(at, n, _) in &parts[..3] {
+            assert_ne!(title_virtual_free(base.wrapping_byte_add(at * K), n * K, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER), 0);
+        }
+        for (at, n, protect) in parts {
+            let part = base.wrapping_byte_add(at * K);
+            assert_eq!(XMemVirtualAlloc(part, n * K, 0x2040_6000, 0x27, protect), part);
+        }
+        assert_eq!(victory_gpu::region::reservation_cut(base as usize), Some(([2 * K, 2 * K, 2 * K], true)));
+        for (at, ..) in parts {
+            assert_ne!(title_virtual_free(base.wrapping_byte_add(at * K), 0, MEM_RELEASE), 0);
+        }
+        assert_eq!(victory_gpu::region::reservation_cut(base as usize), None);
     }
 
     #[test]

@@ -147,9 +147,9 @@ const BANKS: usize = 32;
 
 static COUNT: [Bank<COUNTERS>; BANKS] = [const { Bank([const { AtomicU64::new(0) }; COUNTERS]) }; BANKS];
 
-/// This thread's set.
+/// This thread's set (also `crate::region`'s, in the fault handler too).
 #[inline]
-fn bank() -> usize {
+pub(crate) fn bank() -> usize {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     thread_local!(static MINE: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) });
     // (Asked by the allocator too: nothing here allocates.)

@@ -215,6 +215,31 @@ and the pressure line end with the process's private bytes and the shared
 group's use. A PC of 16 GB runs out of that group's budget before it runs
 out of anything else (issue 26), and this line is where it shows.
 
+In a diagnostics build, `VICTORY_REGION_CENSUS=1` (off by default; not in
+release builds) adds the region census (`victory_gpu::region`): with the
+frame line, per frame and per region of title memory (the descriptor heaps;
+the 32-bit reservation's lead, write-combined and cached parts, and its five
+parts as the title asked for them; the pool; the arena; other placeholders;
+other memory) the guard faults and stores, blocks made read-only, kernel
+askings, refresh steps and bytes, runs sent up to the card, the card's
+passes, and the submissions' copies and fills, with their times. A layout
+line says where each region lies and whether the reservation's split was
+told by the title or assumed. In the one run so far (the opening cutscene,
+1440, 150 s; per frame, the median of 40 lines):
+
+| Region | Guard faults | Stores beside the guard | Refresh steps | Of them known to copy nothing | Refreshed (MiB) | The submitting thread's share (ms) |
+|---|---|---|---|---|---|---|
+| Descriptor heaps (all of the lead) | 126 | 282 | 51 | 29 | 11.0 | 3.7 |
+| Reservation, write-combined 47 MiB | 7 | 1 | 7 | 3 | 1.1 | 0.1 |
+| Reservation, cached 100 MiB | 70 | 67 | 1 | 0 | 8.6 | 0.7 |
+| Pool | 0 | 0 | 5,504 | 4,645 | 7.1 | 5.1 |
+| Arena | 0 | 0 | 1,830 | 1,651 | 15.4 | 5.4 |
+| Other placeholders | 107 | 1,234 | 387 | 321 | 6.4 | 1.2 |
+| Other memory | 0 | 0 | 137 | 64 | 0.3 | 0.5 |
+
+The cutscene is not the scene the bench measures; these numbers decide
+nothing yet.
+
 ## The page file, and what happens when the game closes
 
 Neo makes no page file and cannot remove one. `pagefile.sys` is Windows' own

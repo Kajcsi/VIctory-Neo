@@ -1425,3 +1425,39 @@ profiler, and A/B switches that flip while the game runs.
     frames a second between single runs are not differences. Mandy's working
     set is 10 to 12 GB smaller than Neo's. Two runs of Neo differ in the
     picture by about 2 of 255 (1.8 to 2.0, no part over 6 levels).
+
+48. **A census of the memory the copies' work lies in** (2 December;
+    diagnostics builds only, `VICTORY_REGION_CENSUS=1`, off by default; a
+    release build has none of it). The frame line says how long refreshes,
+    guards, askings, sends up to the card and the card's passes take; the
+    census says in which memory: the shader-visible descriptor heaps, the
+    title's 185 MiB reservation of 32-bit graphics memory cut as the title
+    asks for it (the lead of 10 + 1 + 27 MiB, the 47 MiB write-combined part,
+    the 100 MiB cached part, and each of its five parts on a line of their
+    own), the pool (the largest committed write-combined allocation of 1 GiB
+    or more), the arena (the first placeholder of 4 GiB or more with a GPU
+    protection bit), the title's other placeholders and other memory. Up to
+    four lines each second beside the diagnostics' own, `key=value` per region, and a
+    layout line when the layout changes; `censum.py` (outside the
+    repository) reads them inside the bench's window, checks their sums
+    against the log's own counts and prints how much of the frame line's
+    parts the census covers. Times shared out (a flush's wall time by the
+    steps' time, an asking's by the bytes asked, sends by bytes, passes by
+    number) are estimates and the lines say so. After
+    SandBar-developer/VIctory-SandBar 77722f79 (refreshes and guards by
+    region) and d8275266 (the copy counter), GPL-3.0: the ideas only.
+    **Measured**, one smoke run only (150 s at 1440, DLSS performance, the
+    opening cutscene; the bench's window is not reached in 150 s, so no gate
+    is decided by it): it starts and reaches the world, and the layout is as
+    the title asks: the reservation 185 MiB with parts 10 / 1 / 27 / 47 /
+    100 MiB "as the title asked", a descriptor heap of 38 MiB over the whole
+    lead, a pool of 2,199 MiB, an arena of 24 GiB. Against the log's own
+    counts over the same spans: guard faults 317.2 a frame against 317.3,
+    kernel askings 231.3 against 231.3, bytes refreshed equal once both are
+    in MB of 10^6 bytes; blocks made read-only 271 against 499, which found
+    a second protection site not counted (counted since, not yet run). The
+    shared times cover the refreshes' 11.5 ms all but 0.01 ms, 2.7 of the
+    3.0 ms of the submission's asking and 3.4 of the 7.0 ms "for copies in
+    the card's memory" (the rest of that part is not sends or passes). A
+    release build has none of it (the text "region census" is not in its
+    executable).
