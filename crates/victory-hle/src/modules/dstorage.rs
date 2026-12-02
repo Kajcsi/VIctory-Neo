@@ -194,7 +194,7 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     // SAFETY: a handle we just opened and nobody else owns.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
     let files = Files::new(file, Io::chosen());
-    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { files });
+    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { files, path: kept.clone() });
     if stream_log::on() {
         stream_log::line(format_args!("F\t{:x}\t{kept}", file as usize));
     }
@@ -348,6 +348,33 @@ static FACTORY_VTABLE: Methods<16> = Methods([
 
 struct File {
     files: Files,
+    /// The path the title opened, for the lines of requests that fail.
+    path: String,
+}
+
+/// The file a request reads: the path the title opened it by, or `memory`.
+fn source_file(request: &Request) -> String {
+    if request.options & MEMORY_SOURCE != 0 {
+        return "memory".to_owned();
+    }
+    if request.source.is_null() {
+        return "none".to_owned();
+    }
+    // SAFETY: a file object we created; the title keeps it open until its
+    // requests are done.
+    unsafe { &*request.source.cast::<Instance<File>>() }.state.path.clone()
+}
+
+/// Whether `file` is told for the first time that its compressed bytes did
+/// not decompress (each file once a run).
+fn first_bad_bytes(file: &str) -> bool {
+    static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    if told.iter().any(|f| f == file) {
+        return false;
+    }
+    told.push(file.to_owned());
+    true
 }
 
 /// How files are read (`VICTORY_DSTORAGE_IO`).
@@ -1676,7 +1703,24 @@ extern "system" fn query_queue(this: QueueRef, out: *mut QueueInfo) {
 fn execute(request: &Request) -> Result<(), HRESULT> {
     let options = request.options;
     let fail = |hr: HRESULT, why: &str| {
+        let file = source_file(request);
+        // A package's own bytes that do not decompress: on a console they
+        // always do, so the file differs from what the title shipped (a copy
+        // or extraction gone wrong). The game soon stops on what it could not
+        // load (issue 31: the same two offsets of levels.rpf in every run,
+        // then a read of a null object), so this is said plainly, once a file.
+        // Only for zlib: a BCPack stream that fails could be our decoder's fault.
+        if hr == INVALID_DATA && why == "zlib" && options & MEMORY_SOURCE == 0 && first_bad_bytes(&file) {
+            tracing::error!(
+                file = file.as_str(),
+                offset = request.offset,
+                "dstorage: a package file's compressed bytes do not decompress, so the file is probably damaged \
+                 (a copy or extraction that went wrong). The game may stop soon after. Copy this file again from \
+                 your source"
+            );
+        }
         tracing::warn!(
+            file,
             options = format_args!("{options:#x}"),
             offset = request.offset,
             source_size = request.source_size,
@@ -2265,6 +2309,23 @@ mod tests {
         void(queue, 0x30);
         assert_eq!(wait(array, 0), S_OK);
         assert_eq!(out, plain);
+    }
+
+    #[test]
+    fn a_stream_that_does_not_inflate_names_its_file_once() {
+        let (dir, file) = file_with(&pattern(64));
+        let path = dir.path().join("data.bin").to_string_lossy().into_owned();
+        let (queue, array) = (new_queue(0), status_array(1));
+        let mut out = [0u8; 16];
+        let bad = request(ZLIB, out.as_mut_ptr().cast(), 16, file, 0, 16);
+        assert_eq!(source_file(&bad), path);
+        enqueue(queue, &bad);
+        enqueue_status(queue, array, 0);
+        void(queue, 0x30);
+        assert_eq!(wait(array, 0), INVALID_DATA);
+        // The failure told it already.
+        assert!(!first_bad_bytes(&path));
+        assert!(first_bad_bytes("another.rpf"));
     }
 
     #[test]

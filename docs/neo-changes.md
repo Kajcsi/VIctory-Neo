@@ -1483,3 +1483,19 @@ profiler, and A/B switches that flip while the game runs.
     not in its executable; 36.8 and 36.5 frames a second against main's
     35.6 and 36.4, and the picture within main's own run-to-run difference).
     The census's tests need `--features diagnostics`.
+
+49. **A package file whose bytes do not decompress is named** (2 December;
+    [issue 31](https://github.com/KyleS98/VIctory-Neo/issues/31)). A
+    DirectStorage request that fails now names the file it read
+    (`file=...` on the `dstorage: request failed` line; before, only the
+    offset and sizes). When a zlib stream from a package file does not
+    inflate, one error line a file says the file is probably damaged and to
+    copy it again: on a console the title's own bytes always inflate, so the
+    file differs from what was shipped. In issue 31 two requests at the same
+    offsets of `levels.rpf` failed in every run, and the game then read a
+    null object at `+0x4f28e0f`; the same two chunks of this PC's copy
+    inflate to the 4,384 and 2,224 bytes the requests ask for. BCPack
+    failures are named but not called damage (they could be our decoder's).
+    Test `a_stream_that_does_not_inflate_names_its_file_once`; a prison-cell
+    run of the release build: 36.8 frames a second, no failed request, the
+    picture within main's own run-to-run difference.
