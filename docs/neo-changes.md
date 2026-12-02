@@ -1412,12 +1412,16 @@ profiler, and A/B switches that flip while the game runs.
     second at most at the median, and most of their frames over 50 ms were
     the cutscene's (Neo, 8 cores: 11 of 3,088 frames in the window against
     165 of 4,647 with the old one). SandBar starts and preloads (25,789
-    shaders in a minute) but is stopped by the memory guard before the world
-    on this PC (working set over 42 GB with 42 GB free, twice), so it is
-    recorded as not measurable here and its ideas are judged by porting them
-    into Neo behind switches. The timed table of Neo (9ad502e1) and Mandy
-    was run on 2 December, every run valid: at 1440 Neo 35.6 and 36.8 frames
-    a second (two runs: the spread is 1.2), Mandy 33.9; on 8 cores Neo 34.4,
-    Mandy 35.4; at 4K Neo 30.3 (Mandy has no 4K output); Neo's walk 31.4.
-    Single runs except Neo's 1440, so differences under about 1.2 frames a
-    second between the builds are not differences.
+    shaders in a minute), but the harness's memory guard stopped both of its
+    starts before the world (working set 41.4 GB, and 42.2 GB still rising,
+    with 38 to 42 GB free before the start); it was not started a third
+    time that night, so it has no row yet, and its ideas are judged by
+    porting them into Neo behind switches. The timed table of Neo (9ad502e1)
+    and Mandy was run on 2 December, every run valid: at 1440 Neo 35.6, 36.2
+    and 36.8 frames a second (three runs, 1.2 apart) and Mandy 33.9 and 35.7
+    (two runs, 1.8 apart), so no difference between the two shows at 1440;
+    on 8 cores Neo 34.4, Mandy 35.4 (single runs); at 4K Neo 30.3 and 30.6
+    (Mandy has no 4K output); Neo's walk 31.4. Differences under about 2
+    frames a second between single runs are not differences. Mandy's working
+    set is 10 to 12 GB smaller than Neo's. Two runs of Neo differ in the
+    picture by about 2 of 255 (1.8 to 2.0, no part over 6 levels).

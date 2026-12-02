@@ -3,17 +3,21 @@
 One command per row, the same scenes, the same checks before each run and one summary line after it, so that a later
 change is judged against a table with a known spread and not against a single run taken by hand. This page says how
 the table is made and what is in it so far. **The harness is built and checked for Neo and Mandy, and the timed queue
-of Neo and Mandy was run on 2 December (04:18 to 04:56, every run valid). SandBar is not measurable on this PC: its
-working set grows past 42 GB during the cell's load and the memory guard stopped it both times (below). Its ideas are
-judged instead by porting them into Neo behind switches, each measured with this bench.**
+of Neo and Mandy was run on 2 December (04:18 to 04:56, every run valid), with three more runs taken afterwards as a
+check (04:59 to 05:14). SandBar was not measured: the harness's memory guard stopped both of its starts before the
+world, with 38 to 42 GB of the PC's memory free before them, and it was not started a third time that night (below).
+Its ideas are judged by porting them into Neo behind switches, each measured with this bench.**
 
 ## The PC
 
 Ryzen 9 9950X3D (16 cores in two dies), GeForce RTX 3090 Ti 24 GB (driver 616.92; the PC has two of these cards, and
-the runs use the one the monitor is on, named in each run's adapter line: Neo and SandBar name the same card), 64 GB
-RAM, Windows 11 build 26200. Free memory before a run was 38 to 42 GB: the PC's other programs hold about 12.5 GB of
-working sets, and the kernel's and drivers' pools about 9 GB more. SandBar's card pools (resizable BAR, the card's memory mapped for the CPU) are made on this PC:
-its log shows its 47 MB card part mapped at the first try.
+the runs use the one the monitor is on: both cards have the same name in a run's adapter line, so the evidence is
+`nvidia-smi`'s card 0, whose memory in use rises by about 12 to 16 GB in every run), 64 GB RAM, Windows 11 build 26200.
+Free memory before a run was 38 to 45 GB: the PC's other programs held about 12.5 GB of working sets, and the
+kernel's and drivers' pools about 9 GB more. On 30 November the same PC had 48 to 49 GB for the game (run `v3`: Neo's
+working set 41.6 GB with 7.9 GB still free). SandBar's card pools (resizable BAR, the card's memory mapped for the
+CPU) are made on this PC: its log shows its 47 MB card part mapped at the third try in one start and at the first in
+the other.
 
 ## The builds
 
@@ -54,9 +58,10 @@ Scenes and each build's options (all three on the same save, the same Enter pres
 | walk, 262 s | `turn.sh` with its walk: frame generation 2x (FSR), memory stack off; from 165 s the mouse and keys walk and turn in the cell | the same steps, driven by `bench.sh` itself; SandBar's memory stack as shipped | not available: no native mouse aiming, so the same mouse counts do not turn the same angle |
 
 Every SandBar run also has `VICTORY_CARD_POOLS_POPUP=0` (no message box if its card pools cannot be made),
-`VICTORY_MFG_UNLOCKER=0` and `VICTORY_MOUSE_CAPTURE=0`, as Neo's runs have the last two, and
-`VICTORY_ADVISOR_FIRST=0`: without it SandBar shows an explainer over the picture for the first minute of a new build's
-first start and writes a mark for it into the user's own settings folder, outside the run's home.
+`VICTORY_MOUSE_CAPTURE=0` (as every Neo run has), `VICTORY_MFG_UNLOCKER=0` (Neo's runs have it only in the walk; it
+concerns frame generation, which is off in the standing scenes) and `VICTORY_ADVISOR_FIRST=0`: without it SandBar
+shows an explainer over the picture for the first minute of a new build's first start and writes a mark for it into
+the user's own settings folder, outside the run's home.
 
 The command per row is `bash bench.sh neo=neo97 stand1440 <run>`, `bash bench.sh sandbar=sandbar-e8d65e5a stand1440
 <run>` or `bash bench.sh mandy stand1440 <run>`, with the scene changed; `bash bench.sh --dry ...` prints the full
@@ -68,15 +73,18 @@ In this save the first world frames are a cutscene: from the first frame drawn w
 66 s (every Neo and Mandy run of 1 and 2 December, at 1440 and 4K, with 8 or 16 cores), with 1,000 to 6,000 draws a
 frame and frame rates from 15 to 45; the cell follows, steady at about 4,700 to 5,000 draws a frame. The window of a
 standing run is therefore **the 90 seconds from 70 s after the first world reading** (t0 + 70 < t <= t0 + 160), for
-every build: the same span of the scene, whatever a build's load time was. A standing run lasts 270 s so that the
-window closes for a world drawn as late as 110 s; a run that ends before its window closes is not valid. The scripted
-Enter presses (to 150 s) still fall in the first part of the window, the same for every build.
+every build: the same span of the scene, whatever a build's load time was. A standing run lasts 270 s. Times are
+counted from the log's first line, which comes 1 to 23 s after the start (32 s at a new build's first start), and the
+log covers 248 to 270 s of the 270: the window closes for a world drawn up to about 85 s after the log's first line.
+In the runs of 2 December the world was drawn at 57 to 69 s and the log ran 22 to 49 s past the window's end; a run
+that ends before its window closes is not valid. The scripted Enter presses (to 150 s) still fall in the first part of
+the window, the same for every build.
 
 An earlier rule (leave out the first 6 world readings, about 30 s, and take the rest) put the last half minute of
-the cutscene into the window. Read again with the new rule, eight runs of Neo and Mandy give medians within 0.3 frames a second of
-the old ones (Neo from 0.2 lower to 0.3 higher, Mandy from 0.3 lower to 0.2
-higher), a 25th percentile 0 to 1.5 higher, and far fewer frames over 50 ms (Neo, 8 cores: 165 of 4,647 frames
-with the old window, 11 of 3,088 with the new): most of the long frames were the cutscene's.
+the cutscene into the window. Read again with the new rule, eight runs of Neo and Mandy give medians within 0.3
+frames a second of the old ones (Neo from 0.2 lower to 0.3 higher, Mandy from 0.3 lower to 0.2 higher), a 25th
+percentile 0 to 1.5 higher, and far fewer frames over 50 ms (Neo, 8 cores: 165 of 4,647 frames with the old window,
+11 of 3,088 with the new): most of the long frames were the cutscene's.
 
 A walk takes the readings from its first step to 5 s after its last ("done" in `steps.txt`).
 
@@ -84,23 +92,29 @@ A walk takes the readings from its first step to 5 s after its last ("done" in `
 
 - **World frame rate**: the 5-second frame-rate lines with 1,000 to 9,999 draws a frame, in the window. Median and
   25th percentile (inclusive method), the number of readings, the median draws a frame, and when the world was first
-  drawn.
+  drawn (seconds after the log's first line).
 - **Frames over 50 ms**, over 100 ms and the longest, in the same window: Neo and SandBar from their once-a-second
   frame-time lines; Mandy from every frame's time (its own lines only count frames over 100 ms).
 - **Card**: the median of the layer's once-a-second "the card's clock per frame" line: how long nothing of ours was
   queued on the card, and how long the submitting thread stood waiting for it. Beside it, `nvidia-smi`'s busy share,
   the one measure that is the same instrument for all three builds.
-- **Memory**: the game's highest working set (every 5 s), whether the memory guard stopped it, the card's highest
-  memory in use.
+- **Memory**: the game's highest working set and the PC's lowest free memory (sampled about every 6 s), whether the
+  memory guard stopped it, the card's highest memory in use.
 - **First-chance**: how many first-chance exceptions the log reports, and their codes and addresses.
 
-A run is marked not valid when it did not last to its timeout, the memory guard stopped it, its window had not
-closed when it ended, a standing run has fewer than 15 readings in its window (18 expected), a shader preload ran
-inside it, a DLSS scene found no NVIDIA files, or a walk's window was not in front or its steps did not finish.
+A run is marked not valid when it did not last to its timeout, the memory guard stopped it, the PC's free memory fell
+under 2,500 MB at any sample, its window had not closed when it ended, a standing run has fewer than 15 readings in
+its window (18 expected) or a window that is not the cell (median draws a frame outside 4,400 to 5,500), a shader
+preload ran inside it, a DLSS scene found no NVIDIA files, or a walk's window was not in front, its steps did not
+finish or it has under half the readings its steps should give.
 
-The memory guard stops the game when the PC's free memory falls under a line: 1,500 MB for Neo and Mandy (their
-scripts' setting), 600 MB for SandBar (the line earlier runs here used), because SandBar's first start was stopped at
-1,500 MB at the title screen.
+The memory guard stops the game when the PC's free memory falls under 1,500 MB, for every build. SandBar's second
+start was run with the line at 600 MB, because its first was stopped at 1,500 MB at the title screen; the free memory
+then fell from 2,435 to 210 MB between two samples, so a lower line protects nothing and the runner's line is 1,500
+again. The 2,500 MB line for a valid run is a chosen margin above the guard, not a measured limit: Neo's runs here
+had 3,701 to 4,894 MB free at their lowest and Mandy's 16,631 to 17,082 MB. `bench.sh`'s check before a run (30 GB
+free) does not ensure that margin for Neo, whose working set peaks at 40.1 to 41.2 GB; the lowest free memory of each
+run is in the table for that reason.
 
 ## SandBar's preparation and the check of the harness
 
@@ -108,66 +122,79 @@ scripts' setting), 600 MB for SandBar (the line earlier runs here used), because
   translated in 57 s (196 do not translate), the preload done in 1.0 min; the pipeline book was still empty, so no
   pipelines were made from it. The shader cache (`cache-sandbar`) holds 1.3 GB after it.
 - **The game after it**: DLSS Super Resolution loaded from the same NVIDIA files Neo uses (frame generation off), the
-  card pools made, the adapter the same card as Neo's. The game was stopped by the memory guard (1,500 MB) at the
+  card pools made, the adapter line an RTX 3090 Ti as in Neo's. The game was stopped by the memory guard (1,500 MB) at the
   title screen: the working set had grown to 41,419 MB and the PC's free memory fell to 755 MB.
 - **Smoke run** (`SECS=180 bash bench.sh sandbar=sandbar-e8d65e5a stand1440 sb_smoke`, guard 600 MB): the same, a
   little later: during the world's load (10 draws a frame, 4 frames a second) the working set grew by about 3.8 GB
   every 6 s to 42,156 MB, the free memory fell from 2,435 to 210 MB in 6 s, and the guard stopped it. No first-chance
   exception, no "No NVIDIA files" line, nothing written outside its own folders.
-- Neo's working set at the same point grows to about 40,100 MB and stops there with about 2,200 MB of the PC's
-  memory still free. SandBar's own account is 18.5 GB of RAM on a 32 GB PC: Windows takes the working set back
-  under pressure there.
+- Neo's working set in the harness check that night (`bp_smoke_n1440`) grew to about 40,100 MB and stopped there with
+  about 2,200 MB of the PC's memory still free. SandBar's README gives 18.5 GB of RAM for its own scene (RTX 3080
+  10 GB, Ryzen 9 7900X3D; it does not say how much RAM that PC has), names 32 GB as the least it needs, and its
+  notes include a PC like this one (Ryzen 9 9950X3D, 64 GB). Why its working set went past 41 GB here was not looked
+  into.
 
-**Decision: SandBar is not measurable on this PC, and is not run again.** Twice its working set passed 42 GB during
-the load, and the memory guard stopped it at 1,500 MB and at 600 MB free. Closing programs would not make the room:
-of the roughly 22 GB the rest of the PC holds, about 9 GB are the kernel's and drivers' pools, and the rest are
-working sets of about 12.5 GB that would not all go. A run with the guard off would page, and a paging run does not
-give frame rates that can stand beside the others. SandBar's ideas (card pools mapped for the CPU, one write-watch
-sweep and one batched upload a submission, descriptor heaps tracked by hooks, the title a frame ahead) are judged
-instead by porting them into Neo behind switches, off by default, and measuring each with this bench against Neo
-with the switch off. `sandbartest.sh` and the SandBar column of `bench.sh` stay in `victory-tools` for a PC with
-more memory.
+**Decision: SandBar was not measured that night, and was not started a third time.** The harness's own guard stopped
+it twice: at the title screen with a working set of 41.4 GB (free memory 755 MB, guard at 1,500 MB), and during the
+world's load with 42.2 GB and still rising by about 3.8 GB every 6 s (free memory 210 MB, guard at 600 MB). Where the
+working set levels is therefore not known, and nothing here shows that this PC cannot run SandBar: the starts had 38
+to 42 GB free, the PC had 48 to 49 GB for the game on 30 November, and SandBar's own notes measure on a 64 GB PC.
+Not tried: a start with more of the PC's memory freed, a start without the guard (it might page; that was not
+tested), and the one retry the plan allowed with SandBar's memory model off (`VICTORY_CARD_POOLS=0`). Leaving it
+there was a decision about the night's time and about not taking the PC to its last 200 MB of memory again. SandBar's
+ideas (card pools mapped for the CPU, one write-watch sweep and one batched upload a submission, descriptor heaps
+tracked by hooks, the title a frame ahead) are judged by porting them into Neo behind switches, off by default, and
+measuring each with this bench against Neo with the switch off. `sandbartest.sh` and the SandBar column of `bench.sh`
+stay in `victory-tools` for a later try.
 
-So **the harness runs Neo and Mandy; it starts SandBar, but no SandBar row can be measured on this PC.**
+So **the harness runs Neo and Mandy; it starts SandBar, but there is no SandBar row yet.**
 For Neo: one short check of the harness, 150 s (`bp_smoke_n1440`): it started, drew the world from 64 s and ran to its
 timeout with no first-chance exception, peak working set 40,124 MB, the card's memory in use at most 15,251 MB; not
 valid by design (it ends before its window closes).
 
 ## The table
 
-World frame rate in the window, median (25th percentile), and the run. Single runs except Neo's stand1440.
+World frame rate in the window, median (25th percentile), and the run. The `bp_` runs are the queue of 04:18 to
+04:56; the `fj_` runs were taken after it (04:59 to 05:14) as a check of the table, with the same commands. Single
+runs except where two or three are given.
 
 | Scene | Neo (9ad502e1) | SandBar (e8d65e5a) | Mandy (99a29d10e) |
 |---|---|---|---|
-| stand1440 | 35.6 (35.32) `bp_n1440a`; 36.8 (36.25) `bp_n1440b` | not measurable on this PC (memory guard, twice, before the world) | 33.9 (33.20) `bp_m1440` |
-| stand4k | 30.3 (29.83) `bp_n4k` | not measurable on this PC | not available: `bp_m4k` (60 s, for the record) ended with exit 3 after one first-chance exception `0x80000003` at +0x2219650, the title's breakpoint, before any world frame |
-| stand1440c8 | 34.4 (34.30) `bp_n8c` | not measurable on this PC | 35.4 (35.20) `bp_m8c` |
-| walk | 31.4 (30.62), whole run 31.2 `bp_nwalk` | not measurable on this PC | not available |
+| stand1440 | 35.6 (35.32) `bp_n1440a`; 36.8 (36.25) `bp_n1440b`; 36.2 (35.60) `fj_n1440` | not measured (the memory guard stopped both starts before the world) | 33.9 (33.20) `bp_m1440`; 35.7 (34.88) `fj_m1440` |
+| stand4k | 30.3 (29.83) `bp_n4k`; 30.6 (30.40) `fj_n4k` | not measured | not available: `bp_m4k` (60 s, for the record) ended with exit 3 after one first-chance exception `0x80000003` at +0x2219650, the title's breakpoint, before any world frame |
+| stand1440c8 | 34.4 (34.30) `bp_n8c` | not measured | 35.4 (35.20) `bp_m8c` |
+| walk | 31.4 (30.62), whole run 31.2 `bp_nwalk` | not measured | not available |
 
 Every column, from `python benchsum.py --md` (one row per run; every run lasted to its timeout, no memory guard, no
 first-chance exception except Mandy's 4K record, the walk's window in front at every step):
 
-| Run | Build | Scene | fps median | p25 | Readings | Draws a frame | World at (s) | Over 50 ms (per 1,000 frames) | Over 100 ms | Longest (ms) | Card idle / submit wait (ms) | nvidia-smi busy | Peak working set (MB) | Card memory (MB) |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| bp_n1440a | Neo | stand1440 | 35.6 | 35.32 | 18 | 4,818 | 69 | 0 (0.0 of 3,240) | 0 | 46.7 | 1.7 / 0.0 | 94 % | 40,566 | 15,916 |
-| bp_n1440b | Neo | stand1440 | 36.8 | 36.25 | 18 | 4,833 | 61 | 0 (0.0 of 3,316) | 0 | 45.9 | 1.1 / 0.0 | 96 % | 40,634 | 16,012 |
-| bp_m1440 | Mandy | stand1440 | 33.9 | 33.20 | 18 | 4,812 | 60 | 1 (0.3 of 3,034) | 0 | 53.4 | 1.6 / 0.0 | 96 % | 30,195 | 13,477 |
-| bp_n4k | Neo | stand4k | 30.3 | 29.83 | 18 | 4,843 | 66 | 67 (24.8 of 2,698) | 0 | 70.7 | 0.2 / 2.5 | 99 % | 40,966 | 17,687 |
-| bp_n8c | Neo | stand1440c8 | 34.4 | 34.30 | 18 | 4,813 | 62 | 18 (5.8 of 3,092) | 0 | 56.3 | 2.9 / 0.0 | 90 % | 41,122 | 15,871 |
-| bp_m8c | Mandy | stand1440c8 | 35.4 | 35.20 | 17 | 4,856 | 63 | 22 (6.9 of 3,181) | 1 | 391.9 | 0.3 / 0.5 | 99 % | 29,907 | 13,269 |
-| bp_nwalk | Neo | walk | 31.4 | 30.62 | 12 | 5,654 | 60 | 55 (28.8 of 1,907) | 1 | 144.0 | 0.7 / 0.5 | 96 % | 41,042 | 17,786 |
+| Run | Build | Scene | fps median | p25 | Readings | Draws a frame | World at (s) | Over 50 ms (per 1,000 frames) | Over 100 ms | Longest (ms) | Card idle / submit wait (ms) | nvidia-smi busy | Peak working set (MB) | Lowest free memory (MB) | Card memory (MB) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bp_n1440a | Neo | stand1440 | 35.6 | 35.32 | 18 | 4,818 | 69 | 0 (0.0 of 3,240) | 0 | 46.7 | 1.7 / 0.0 | 94 % | 40,566 | 3,964 | 15,916 |
+| bp_n1440b | Neo | stand1440 | 36.8 | 36.25 | 18 | 4,833 | 61 | 0 (0.0 of 3,316) | 0 | 45.9 | 1.1 / 0.0 | 96 % | 40,634 | 4,894 | 16,012 |
+| fj_n1440 | Neo | stand1440 | 36.2 | 35.60 | 18 | 4,802 | 57 | 0 (0.0 of 3,240) | 0 | 45.3 | 1.5 / 0.0 | 95 % | 41,210 | 4,129 | 15,851 |
+| bp_m1440 | Mandy | stand1440 | 33.9 | 33.20 | 18 | 4,812 | 60 | 1 (0.3 of 3,034) | 0 | 53.4 | 1.6 / 0.0 | 96 % | 30,195 | 16,631 | 13,477 |
+| fj_m1440 | Mandy | stand1440 | 35.7 | 34.88 | 18 | 4,830 | 63 | 23 (7.2 of 3,190) | 0 | 58.3 | 0.3 / 1.1 | 99 % | 29,612 | 17,082 | 13,412 |
+| bp_n4k | Neo | stand4k | 30.3 | 29.83 | 18 | 4,843 | 66 | 67 (24.8 of 2,698) | 0 | 70.7 | 0.2 / 2.5 | 99 % | 40,966 | 3,701 | 17,687 |
+| fj_n4k | Neo | stand4k | 30.6 | 30.40 | 18 | 4,824 | 66 | 103 (37.7 of 2,735) | 0 | 73.2 | 0.2 / 2.2 | 99 % | 40,832 | 4,300 | 17,365 |
+| bp_n8c | Neo | stand1440c8 | 34.4 | 34.30 | 18 | 4,813 | 62 | 18 (5.8 of 3,092) | 0 | 56.3 | 2.9 / 0.0 | 90 % | 41,122 | 3,894 | 15,871 |
+| bp_m8c | Mandy | stand1440c8 | 35.4 | 35.20 | 17 | 4,856 | 63 | 22 (6.9 of 3,181) | 1 | 391.9 | 0.3 / 0.5 | 99 % | 29,907 | 16,924 | 13,269 |
+| bp_nwalk | Neo | walk | 31.4 | 30.62 | 12 | 5,654 | 60 | 55 (28.8 of 1,907) | 1 | 144.0 | 0.7 / 0.5 | 96 % | 41,042 | 3,768 | 17,786 |
 
-Read with the spread below: at 1440 on all 16 cores Neo was ahead of Mandy by 1.7 and 2.9 frames a second in these
-runs; on 8 cores Mandy was ahead by 1.0. Both of Mandy's numbers are single runs, and Mandy's 1440 run on 16 cores
-came out below its own 8-core run and below its 35.0 of 1 December (`mandyC1a`), with the card idle 1.6 ms a frame
-against 0.3 ms, so its 16-core cell is the least certain one in the table. Mandy's working set is about 10.4 GB
-smaller than Neo's and its card memory about 2.5 GB smaller.
+Read with the spread below: **these runs show no difference in frame rate between Neo and Mandy at 1440.** On all 16
+cores Neo's three runs span 35.6 to 36.8 and Mandy's two are 33.9 and 35.7: the ranges overlap, and Mandy's two runs
+of the same exe are further apart (1.8) than Neo's middle run is from Mandy's better one (0.5). Mandy's first run had
+the card idle 1.6 ms a frame and came out below its own 8-core run; its second had the card idle 0.3 ms, as its 8-core
+run and its runs of 1 December (35.0, `mandyC1a`) did. On 8 cores Mandy was ahead by 1.0 in single runs, inside the
+spread. What the table does show beyond the spread is memory: Mandy's working set is about 10 to 12 GB smaller than
+Neo's and its card memory about 2.5 GB smaller. Neo's runs left 3.7 to 4.9 GB of the PC's memory free at their
+lowest.
 
 ### Earlier runs read the same way (for reference only)
 
 These are runs taken by hand on 30 November to 2 December, on earlier Neo builds than 9ad502e1, read again with
 `benchsum.py` and the window above. They show what the columns look like and roughly where the rows should land; they
-are not the table. Single runs each, 220 to 240 s long.
+are not the table. Single runs each: the standing runs 240 s long, the walk 262 s.
 
 | Run | Build | Scene | World fps median | p25 | Over 50 ms (per 1,000 frames) | Card idle / submit wait (ms) | Peak working set (MB) |
 |---|---|---|---|---|---|---|---|
@@ -180,21 +207,35 @@ are not the table. Single runs each, 220 to 240 s long.
 
 ## Run-to-run spread
 
-The two stand1440 runs of Neo, the same exe 25 minutes apart: medians 35.6 and 36.8 (1.2 apart), 25th percentiles
-35.32 and 36.25 (0.93 apart), frames over 50 ms 0 and 0, card idle 1.7 and 1.1 ms, peak working set 40,566 and 40,634
-MB. Earlier work on this PC found 0.4 to 1 frame a second between two runs of one build; this pair is a little wider.
-So **differences under about 1.2 frames a second between single runs are not differences**. No SandBar pair exists
-(not measurable here) and no Mandy pair was run.
+Runs of the same exe with the same command:
+
+- Neo stand1440, three runs within 45 minutes: medians 35.6, 36.8 and 36.2 (1.2 from lowest to highest), 25th
+  percentiles 35.32, 36.25 and 35.60 (0.93), no frame over 50 ms in any, card idle 1.7, 1.1 and 1.5 ms, peak working
+  set 40,566, 40,634 and 41,210 MB.
+- Mandy stand1440, two runs 40 minutes apart: medians 33.9 and 35.7 (1.8 apart), 25th percentiles 33.20 and 34.88,
+  frames over 50 ms 1 and 23 of about 3,100, card idle 1.6 and 0.3 ms.
+- Neo stand4k, two runs 40 minutes apart: medians 30.3 and 30.6 (0.3 apart), 25th percentiles 29.83 and 30.40; frames
+  over 50 ms 67 and 103 (24.8 and 37.7 per 1,000). At 30 frames a second a frame is 33 ms, so the count over 50 ms
+  moves by half between two runs: at 4K only a change of that count by well over half is a change.
+
+Earlier work on this PC found 0.4 to 1 frame a second between two runs of one build; these pairs are wider. So
+**differences under about 2 frames a second between single runs are not differences**, and a change smaller than
+that needs several runs on each side. No SandBar pair exists (not measured), and the 8-core and walk cells are single
+runs.
 
 ### Pictures (numbers only)
 
 `picdiff.py` (mean of the last 4 screenshots, 8 x 6 parts, mean absolute difference out of 255):
 
-- Neo against Neo (`bp_n1440a`, `bp_n1440b`): 2.02, no part over 6 levels. This is the noise floor for later items.
+- Neo against Neo at 1440, the three pairs of `bp_n1440a`, `bp_n1440b` and `fj_n1440`: 2.02, 1.82 and 1.85, no part
+  over 6 levels in any. This is the noise floor for later items: about 2, no part over 6.
+- Neo against Neo at 4K (`bp_n4k`, `fj_n4k`): 1.49, no part over 6.
 - Neo 1440 on 16 against 8 cores (`bp_n1440b`, `bp_n8c`): 1.16, no part over 6.
-- Mandy against Mandy (`bp_m1440`, `bp_m8c`): 2.88, 5 parts over 6, none over 15.
-- Mandy against Neo (`bp_n1440a`, `bp_m1440`): 8.86, 30 of 48 parts over 6, 1 over 15; Mandy's picture is darker
-  on the whole (mean 67.3 against 74.8). Data, not a pass or fail: Mandy runs the title's own upscaler, not DLSS.
+- Mandy against Mandy (`bp_m1440`, `fj_m1440`): 2.64, 3 parts over 6, none over 15; on 16 against 8 cores
+  (`bp_m1440`, `bp_m8c`): 2.88, 5 parts over 6, none over 15.
+- Mandy against Neo (`bp_n1440a`, `bp_m1440`): 8.86, 30 of 48 parts over 6, 1 over 15; (`fj_n1440`, `fj_m1440`):
+  8.51, 29 of 48 over 6, none over 15. Mandy's picture is darker on the whole (mean 67.3 to 67.7 against 74.8 to
+  75.0). Data, not a pass or fail: Mandy runs the title's own upscaler, not DLSS.
 
 `piccmp.py` against `bp_n1440a` over all 13 screenshots in common also counts the first ones, taken during the
 load and the cutscene, whose timing differs by run: Neo against Neo 20.9 levels a part on average, Mandy 48.5, Neo
@@ -202,8 +243,10 @@ load and the cutscene, whose timing differs by run: Neo against Neo 20.9 levels 
 
 ## What is not like for like
 
-- Mandy runs without DLSS (the title's own upscaler), with no 4K output and no walk, and its build has diagnostics in it.
-For a SandBar row on a PC where it can run (none here), these would also hold:
+- Mandy runs without DLSS (the title's own upscaler), with no 4K output and no walk, and its build has diagnostics
+  in it.
+
+For a SandBar row, once there is one, these would also hold:
 
 - Neo uses DLSS model K on RTX 20 and 30 cards (about 1.7 ms a frame cheaper at 4K than NVIDIA's default); SandBar
   uses NVIDIA's default model.
@@ -213,14 +256,17 @@ For a SandBar row on a PC where it can run (none here), these would also hold:
   set is not commit, so the card's memory in use is printed beside it.
 - SandBar does not turn off the NVIDIA driver's background work as Neo does; a load stop of half a minute is SandBar as
   shipped and shows in "world at" and in the frames over 50 ms.
-- SandBar's runner uses a lower memory guard than the other two (600 against 1,500 MB).
 
 ## Not measured
 
-- SandBar: no row, by the decision above; it was not run again after its two stops, and its second preload
-  (pipelines from its book) was not run either. Its five timed runs of the plan (1440 twice, 4K, walk, 8 cores) were
-  not run.
-- A second run of every cell but Neo's stand1440: all other cells are single runs, Mandy's included, so there is no
-  Mandy run-to-run spread.
+- SandBar: no row. It was not started again after the guard's two stops, and its second preload (pipelines from its
+  book) was not run either. Its five timed runs of the plan (1440 twice, 4K, walk, 8 cores) were not run. Also not
+  tried: a start with about 48 GB of the PC's memory free (as on 30 November), a start with the guard off, and the
+  plan's one retry with its memory model off (`VICTORY_CARD_POOLS=0`). Where its working set levels on this PC is
+  not known.
+- A second run of the 8-core cells (Neo and Mandy) and of the walk: single runs, so the 8-core difference of 1.0 is
+  not a finding.
+- The sentence above about eight earlier runs read with the old and the new window was not checked again when the
+  table was checked; the table itself was (every row reproduces from the logs with `benchsum.py`).
 - Mandy's walk (no native mouse aiming) and Mandy at 4K (the title's breakpoint; recorded, not measured).
 - Timing on the card per command (no diagnostics build was run in this queue).
