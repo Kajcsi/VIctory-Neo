@@ -1400,3 +1400,18 @@ profiler, and A/B switches that flip while the game runs.
     row and was made again). The pictures differ by no more than two runs of
     `main` do (mean absolute difference 1.7 to 4.0 of 255, 8.3 between two
     `main` runs). DLSS off and AMD's upscaler take no path this touches.
+
+47. **A bench beside Mandy and SandBar** (2 December; no change to the
+    program). One command per run for Neo, Mandy (99a29d10e) and SandBar
+    (e8d65e5a) on the same save and scenes, the same checks before a run and
+    one summary line after it; scripts outside the repository, the method in
+    [parity.md](parity.md). The window of a standing run is the same span of
+    the scene for every build: the 90 s from 70 s after the first world
+    frame, past the save's opening cutscene (60 to 66 s in every run read).
+    **Measured** so far: earlier runs read again with it move 0.3 frames a
+    second at most at the median, and most of their frames over 50 ms were
+    the cutscene's (Neo, 8 cores: 11 of 3,088 frames in the window against
+    165 of 4,647 with the old one). SandBar starts and preloads (25,789
+    shaders in a minute) but is stopped by the memory guard before the world
+    on this PC (working set over 42 GB with 42 GB free); the timed table is
+    not run yet.
